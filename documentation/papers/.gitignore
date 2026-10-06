@@ -1,0 +1,3 @@
+# Les PDF sont protégés par le droit d'auteur : on ne les versionne pas.
+# Article de base : wget https://arxiv.org/pdf/2512.20229 -O documentation/papers/Rehman2025_Finite_Time_Flatness_SMC_TurtleBot3.pdf
+*.pdf
