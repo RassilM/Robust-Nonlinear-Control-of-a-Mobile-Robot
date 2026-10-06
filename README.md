@@ -112,13 +112,13 @@ Points relevés à la lecture de l'article, à traiter avant l'implémentation :
 
 Les instructions d'installation et de lancement seront ajoutées avec la phase 2.
 
-> Le dépôt est destiné à être cloné dans un workspace colcon, par ex. `~/ros2_ws/src/robust-nonlinear-control-turtlebot3`.
+> Le dépôt est destiné à être cloné dans un workspace colcon, par ex. `~/ros2_ws/src/Robust-Nonlinear-Control-of-a-Mobile-Robot`.
 > Éviter les chemins contenant des espaces, qui posent problème à colcon/CMake.
 
 ## Structure du dépôt
 
 ```
-robust-nonlinear-control-turtlebot3/
+Robust-Nonlinear-Control-of-a-Mobile-Robot/
 ├── documentation/              # Phase 0 : recherche
 │   ├── 01_etat_de_l_art.md
 │   ├── 02_modelisation_turtlebot3.md
