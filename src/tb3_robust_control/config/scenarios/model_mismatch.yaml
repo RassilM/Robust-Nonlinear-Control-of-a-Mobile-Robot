@@ -1,0 +1,7 @@
+# Parametric uncertainty: the robot does not execute exactly what the controller asks.
+#   v_real = gain_v * v_cmd   (e.g. real wheel radius 5 % smaller than the model)
+#   w_real = gain_w * w_cmd   (e.g. effective wheel separation ~9 % smaller than the model)
+disturbance_injector:
+  ros__parameters:
+    actuator.gain_v: 0.95
+    actuator.gain_w: 1.10

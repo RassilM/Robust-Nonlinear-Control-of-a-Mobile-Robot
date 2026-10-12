@@ -13,7 +13,7 @@
 | **0. Recherche** | État de l'art, modélisation, choix des lois | dossier `documentation/` | ✅ fait |
 | **1. Dépôt** | `README.md` du projet, dépôt GitHub, structure du code, licence | dépôt initialisé | ✅ fait |
 | **2. Simulation « modèle »** | Python (NumPy/SciPy) : unicycle + perturbations + saturation ; implémentation C0 → C1 → C2 (→ C3) ; réglage des gains ; premières comparaisons | scripts + figures + tableau des métriques | à faire |
-| **3. Simulation ROS 2 / Gazebo** | Nœud ROS 2 de suivi (`/odom` → `/cmd_vel`), TurtleBot3 dans Gazebo, injection de perturbations (bruit, retard, erreurs de paramètres) | paquet ROS 2 + rosbags + figures | à faire |
+| **3. Simulation ROS 2 / Gazebo** | Nœud ROS 2 de suivi (`/odom` → `/cmd_vel`), TurtleBot3 dans Gazebo, injection de perturbations (bruit, retard, erreurs de paramètres) | paquet ROS 2 + rosbags + figures | ✅ fait ([`05_simulation.md`](05_simulation.md)) |
 | **4. Identification** | Protocole de `02` § 7 sur le robot réel : constantes de temps, retard, $r$, $L$, zones mortes | paramètres identifiés, modèle de simulation recalé | à faire |
 | **5. Robot réel** | Mêmes lois et mêmes scénarios sur TurtleBot3 ; vérité terrain (mocap ou AMCL) | vidéos, rosbags, comparaison simulation/réel | à faire |
 | **6. Rédaction** | Rapport / article : preuves, résultats, discussion | rapport final | à faire |

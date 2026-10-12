@@ -1,0 +1,12 @@
+# External force on the robot body, applied by Gazebo (like the blower of the paper,
+# around t = 70 s). The force is expressed in the world frame.
+# With wheel_friction = 1.0, the wheels hold the robot below ~7 N (static friction, only
+# ~60 % of the weight is on the wheels): use larger forces to make the robot slide.
+# Measured on the figure-8: 10 N -> 3 cm, 15 N -> 5 cm, 20 N -> 15 cm max deviation.
+disturbance_injector:
+  ros__parameters:
+    wind.enabled: true
+    wind.start: 70.0      # [s]
+    wind.duration: 2.0    # [s]
+    wind.force_x: 0.0     # [N]
+    wind.force_y: 20.0    # [N]

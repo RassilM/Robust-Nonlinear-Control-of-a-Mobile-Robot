@@ -1,0 +1,9 @@
+# Measurement errors on the pose and velocities seen by the controller.
+disturbance_injector:
+  ros__parameters:
+    seed: 42
+    sensor.pos_noise_std: 0.005       # [m]
+    sensor.yaw_noise_std: 0.01        # [rad]
+    sensor.vel_noise_std: 0.005       # [m/s]
+    sensor.yaw_rate_noise_std: 0.02   # [rad/s]
+    sensor.yaw_drift_rate: 0.0        # [rad/s] e.g. 0.0005 for a slowly drifting heading

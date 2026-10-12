@@ -75,10 +75,12 @@ then $`e_i \to 0`$.
 
 Issues found in the paper, to be addressed before implementation:
 
-- **The reference trajectory is not specified** (only a ~150 s plot is given): an equivalent trajectory will be defined.
+- **The reference trajectory is not specified** (only a ~150 s plot is given): a figure-eight of similar size is used
+  (x ∈ [−0.75, 0.75] m, y ∈ [−3, 0] m, period 90 s).
 - **Printed Eqs. (20)–(21) are inconsistent with the proof of Theorem 1**: the equivalent term uses
   $`\dot{\Gamma}_{i,d}`$ (velocity level) while $`\nu_i`$ acts at acceleration level, and the terms cancelling
-  $`\dot{s}_i`$ in $`\dot{\sigma}_i`$ are missing. A control law consistent with the proof will be derived.
+  $`\dot{s}_i`$ in $`\dot{\sigma}_i`$ are missing. A control law consistent with the proof has been re-derived
+  (see the [package README](src/tb3_robust_control/README.md#controllers)).
 - **The $`v = 0`$ singularity** of $`N^{-1}`$ and **wheel-speed saturation** must be handled explicitly. The real constraint is a
   diamond, $`|v| + \frac{L}{2}|\omega| \le r\,\bar{\omega}_w`$, whereas the paper saturates $`v`$ and $`\omega`$
   independently (0.22 m/s, 2.84 rad/s).
@@ -92,18 +94,38 @@ Issues found in the paper, to be addressed before implementation:
 | Simulator | Gazebo Harmonic (`ros_gz`) |
 | Robot | TurtleBot3 Burger (r = 0.033 m, L = 0.160 m) |
 
-Clone the repository into a colcon workspace (e.g. `~/ros2_ws/src/`); avoid paths containing spaces.
+## Simulation (Quick Start)
+
+```bash
+sudo apt install ros-jazzy-turtlebot3-gazebo
+cd ~/ros2_ws/src && git clone https://github.com/RassilM/Robust-Nonlinear-Control-of-a-Mobile-Robot.git
+cd ~/ros2_ws && colcon build --packages-select tb3_robust_control --symlink-install
+source install/setup.bash
+
+ros2 launch tb3_robust_control simulation.launch.py                       # nominal run
+ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_gust   # with a disturbance
+```
+
+The robot tracks a figure-eight in an obstacle-free world. Gazebo and RViz show the reference, true and measured
+paths, and the metrics are saved to `~/rnc_results/`. Noise and disturbances (model mismatch, actuator
+disturbances, delay, sensor noise, wind gusts, wheel slip, odometry drift) are configured with YAML scenario files.
+See the [package README](src/tb3_robust_control/README.md) for all options.
 
 ## Repository Structure
 
 ```
 Robust-Nonlinear-Control-of-a-Mobile-Robot/
-├── documentation/   # Research notes (French): state of the art, modeling, control strategies, test plan
+├── documentation/               # Research notes (French): state of the art, modeling, strategies, test plan
+├── src/tb3_robust_control/      # ROS 2 package
+│   ├── tb3_robust_control/      # controllers, trajectories, ROS nodes, metrics, plotting
+│   ├── launch/                  # simulation.launch.py
+│   ├── config/                  # controller gains, bridge, disturbance scenarios
+│   ├── worlds/                  # obstacle-free Gazebo world
+│   ├── rviz/                    # RViz view
+│   └── test/                    # closed-loop unit tests (no ROS needed)
 ├── README.md
 └── LICENSE
 ```
-
-ROS 2 packages (`src/`), analysis scripts and results will be added during the simulation phase.
 
 ## Reference
 

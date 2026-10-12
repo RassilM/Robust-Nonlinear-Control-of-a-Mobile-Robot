@@ -13,6 +13,7 @@ pour la **commande non linéaire robuste en suivi de trajectoire** d'un TurtleBo
 | [`02_modelisation_turtlebot3.md`](02_modelisation_turtlebot3.md) | Paramètres officiels (Burger / Waffle Pi), modèle cinématique, **contrainte « losange »** des vitesses, modèle d'erreur, modèles dynamiques, sources d'incertitude, protocole d'identification |
 | [`03_strategies_de_commande.md`](03_strategies_de_commande.md) | Lois candidates avec équations : Kanayama (référence), SMC / super-twisting, loi nominale + ESO, NMPC, filtre CBF ; comparaison et recommandation |
 | [`04_plan_de_travail.md`](04_plan_de_travail.md) | Phases du projet, trajectoires de test, scénarios de perturbation, métriques, risques |
+| [`05_simulation.md`](05_simulation.md) | Simulation ROS 2 / Gazebo : architecture, loi de Rehman reconstruite, **ajout de bruit et de perturbations**, phénomènes observés, résultats |
 | [`references.bib`](references.bib) | Bibliographie BibTeX (56 références) |
 | `papers/` | PDF de l'article de base (Rehman et al. 2025) — **non versionné** (licence arXiv non redistribuable), voir ci-dessous |
 
@@ -41,5 +42,5 @@ Les autres articles en libre accès sont listés avec leur URL dans [`references
 ## Étapes suivantes
 
 1. ~~`README.md` du projet et dépôt GitHub.~~
-2. Simulation ROS 2 Jazzy / Gazebo / TurtleBot3 de la loi de Rehman et al. 2025 et des lois de comparaison.
+2. ~~Simulation ROS 2 Jazzy / Gazebo / TurtleBot3 de la loi de Rehman et al. 2025 et des lois de comparaison.~~ → [`05_simulation.md`](05_simulation.md)
 3. Identification et essais sur le TurtleBot3 réel.

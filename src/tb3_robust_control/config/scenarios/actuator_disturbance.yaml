@@ -1,0 +1,11 @@
+# Matched disturbances on the velocity inputs + unmodeled actuator dynamics.
+disturbance_injector:
+  ros__parameters:
+    actuator.sine_amp_v: 0.02     # [m/s]   slow oscillation on v ...
+    actuator.sine_amp_w: 0.20     # [rad/s] ... and on w
+    actuator.sine_freq: 0.05      # [Hz]
+    actuator.step_w: 0.30         # [rad/s] step on w ...
+    actuator.step_start: 60.0     # [s]     ... from t = 60 s ...
+    actuator.step_duration: 10.0  # [s]     ... during 10 s
+    actuator.delay: 0.05          # [s]     pure delay (communication)
+    actuator.lag_tau: 0.15        # [s]     first-order lag (wheel velocity loop)

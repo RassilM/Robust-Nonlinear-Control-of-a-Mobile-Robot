@@ -1,0 +1,4 @@
+# No disturbance: ideal simulation (reference run).
+disturbance_injector:
+  ros__parameters:
+    seed: 42

@@ -1,0 +1,47 @@
+# Tracking controller settings. Launch arguments (controller, trajectory, duration, ...)
+# override the values below.
+tracking_controller:
+  ros__parameters:
+    control_rate: 30.0          # [Hz], same rate as the TurtleBot3 odometry
+    start_delay: 2.0            # [s] wait after the first odometry message (robot settling)
+    saturation: diamond         # diamond (wheel-speed limits) | box (independent v, w) | none
+    wheel_radius: 0.033         # [m]
+    wheel_separation: 0.160     # [m]
+    wheel_max_rpm: 61.0         # OpenCR firmware limit for the Burger -> v_max = 0.211 m/s
+    box_v_max: 0.22             # limits used by the reference paper (saturation: box)
+    box_w_max: 2.84
+
+    gains:
+      # Rehman et al. (2025), experimental gains (identical for x and y)
+      inh_smc:
+        k1: 3.0
+        k2: 0.1
+        phi: 0.95
+        mu: 1.14
+        beta: 1.28
+        upsilon1: 0.04
+        upsilon2: 0.02
+        boundary_layer: 0.0     # 0 = sign() as in the paper, > 0 = sat(sigma / phi)
+      # Classical flatness-based SMC (comparison method; gains not given in the paper)
+      fbsmc:
+        lam: 0.5
+        k1: 0.5
+        k2: 0.02
+        boundary_layer: 0.0
+      # Kanayama et al. (1990), baseline
+      kanayama:
+        kx: 1.0
+        ky: 25.0
+        kth: 10.0
+
+    trajectory_params:
+      figure8:                  # x in [-0.75, 0.75] m, y in [-3, 0] m, v_r in [0.07, 0.15] m/s
+        amplitude: 1.5
+        period: 90.0
+      circle:                   # radius 1 m, v_r = 0.1 m/s
+        radius: 1.0
+        period: 62.83
+      lissajous:                # 2:3 Lissajous, v_r in [0.04, 0.14] m/s
+        amplitude_x: 1.2
+        amplitude_y: 0.8
+        period: 157.0

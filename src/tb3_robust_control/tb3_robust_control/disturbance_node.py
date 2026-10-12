@@ -1,0 +1,244 @@
+"""ROS 2 node: injects disturbances and noise between the controller and the robot.
+
+    controller --/cmd_vel_nominal--> [actuator disturbances] --/cmd_vel--> Gazebo
+    controller <--/odom_measured---- [sensor noise]         <--/ground_truth/odom or /odom-- Gazebo
+                                     [wind gust] --/world/<w>/wrench/persistent--> Gazebo
+
+Every disturbance is configured with ROS parameters (see config/scenarios/*.yaml) and is
+disabled by default. Times are measured from the first nominal command, i.e. from the
+start of the tracking run.
+
+Actuator side (what the robot really executes):
+    v = gain_v * v_nom + bias_v + sine_amp_v sin(2 pi sine_freq t) + step_v [window] + N(0, noise_std_v)
+    w = gain_w * w_nom + ... (same for w)
+    then a pure delay `delay` [s] and a first-order lag of time constant `lag_tau` [s].
+Sensor side (what the controller sees): the pose comes from the true pose of the robot
+(`feedback: ground_truth`, like a motion capture system) or from the wheel odometry
+(`feedback: odom`, which drifts like on the real robot), plus Gaussian noise on x, y, yaw,
+v, w, a constant position bias and a yaw drift growing linearly in time.
+Physical: a horizontal force (wind gust) applied to the robot body by Gazebo.
+"""
+
+from collections import deque
+import math
+
+from geometry_msgs.msg import TwistStamped, WrenchStamped
+from nav_msgs.msg import Odometry
+import numpy as np
+from rcl_interfaces.msg import ParameterDescriptor
+import rclpy
+from rclpy.node import Node
+from ros_gz_interfaces.msg import Entity, EntityWrench
+
+from .controller_node import yaw_from_quaternion
+
+PARAMETERS = {
+    'seed': 42,
+    'feedback': 'ground_truth',
+    'rate': 100.0,
+    'cmd_timeout': 0.5,
+    'spawn_x': 0.0, 'spawn_y': 0.0, 'spawn_yaw': 0.0,
+    'world_name': 'rnc_world',
+    'robot_name': 'burger',
+    'actuator.gain_v': 1.0, 'actuator.gain_w': 1.0,
+    'actuator.bias_v': 0.0, 'actuator.bias_w': 0.0,
+    'actuator.sine_amp_v': 0.0, 'actuator.sine_amp_w': 0.0, 'actuator.sine_freq': 0.05,
+    'actuator.step_v': 0.0, 'actuator.step_w': 0.0,
+    'actuator.step_start': 60.0, 'actuator.step_duration': 10.0,
+    'actuator.noise_std_v': 0.0, 'actuator.noise_std_w': 0.0,
+    'actuator.delay': 0.0, 'actuator.lag_tau': 0.0,
+    'sensor.pos_noise_std': 0.0, 'sensor.yaw_noise_std': 0.0,
+    'sensor.vel_noise_std': 0.0, 'sensor.yaw_rate_noise_std': 0.0,
+    'sensor.pos_bias_x': 0.0, 'sensor.pos_bias_y': 0.0, 'sensor.yaw_drift_rate': 0.0,
+    'wind.enabled': False, 'wind.start': 70.0, 'wind.duration': 3.0,
+    'wind.force_x': 0.0, 'wind.force_y': 0.0,
+}
+
+
+class DisturbanceInjectorNode(Node):
+
+    def __init__(self):
+        super().__init__('disturbance_injector')
+        for name, default in PARAMETERS.items():   # dynamic typing: accept 1 as well as 1.0
+            self.declare_parameter(name, default, ParameterDescriptor(dynamic_typing=True))
+        self.p = {name: self.get_parameter(name).value for name in PARAMETERS}
+        self.rng = np.random.default_rng(self.p['seed'])
+
+        self.cmd_pub = self.create_publisher(TwistStamped, '/cmd_vel', 10)
+        self.odom_pub = self.create_publisher(Odometry, '/odom_measured', 10)
+        self.wind_pub = self.create_publisher(WrenchStamped, '/disturbance/wind', 10)
+        world = self.p['world_name']
+        self.wrench_pub = self.create_publisher(
+            EntityWrench, f'/world/{world}/wrench/persistent', 10)
+        self.clear_pub = self.create_publisher(Entity, f'/world/{world}/wrench/clear', 10)
+        self.create_subscription(TwistStamped, '/cmd_vel_nominal', self._on_nominal, 10)
+        if self.p['feedback'] == 'ground_truth':
+            self.create_subscription(Odometry, '/ground_truth/odom',
+                                     lambda msg: self._on_pose(msg, in_world_frame=True), 10)
+        elif self.p['feedback'] == 'odom':
+            self.create_subscription(Odometry, '/odom',
+                                     lambda msg: self._on_pose(msg, in_world_frame=False), 10)
+        else:
+            raise ValueError("feedback must be 'ground_truth' or 'odom'")
+
+        self.nominal = (0.0, 0.0)
+        self.last_nominal_time = None
+        self.t0 = None
+        self.queue = deque()          # (time, v, w) for the pure delay
+        self.delayed = (0.0, 0.0)
+        self.lagged = (0.0, 0.0)
+        self.last_step_time = None
+        self.wind_state = 'idle'      # idle -> active -> done
+        self.timer = self.create_timer(1.0 / self.p['rate'], self._step)
+        active = [k for k, v in self.p.items()
+                  if k.split('.')[0] in ('actuator', 'sensor', 'wind')
+                  and v != PARAMETERS[k]]
+        self.get_logger().info(f"Feedback: {self.p['feedback']}. Active disturbances: " + (', '.join(
+            f'{k}={self.p[k]}' for k in active) if active else 'none (nominal)'))
+
+    def _now(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    # ---------------------------------------------------------------- actuator side
+    def _on_nominal(self, msg):
+        now = self._now()
+        if self.t0 is None:
+            self.t0 = now
+        self.nominal = (msg.twist.linear.x, msg.twist.angular.z)
+        self.last_nominal_time = now
+
+    def _actuator_disturbance(self, t, v, w):
+        a = self.p
+        v = a['actuator.gain_v'] * v + a['actuator.bias_v']
+        w = a['actuator.gain_w'] * w + a['actuator.bias_w']
+        sine = math.sin(2.0 * math.pi * a['actuator.sine_freq'] * t)
+        v += a['actuator.sine_amp_v'] * sine
+        w += a['actuator.sine_amp_w'] * sine
+        if a['actuator.step_start'] <= t < a['actuator.step_start'] + a['actuator.step_duration']:
+            v += a['actuator.step_v']
+            w += a['actuator.step_w']
+        v += self._noise(a['actuator.noise_std_v'])
+        w += self._noise(a['actuator.noise_std_w'])
+        return v, w
+
+    def _noise(self, std):
+        return self.rng.normal(0.0, std) if std > 0.0 else 0.0
+
+    def _step(self):
+        now = self._now()
+        if self.t0 is None:
+            return
+        t = now - self.t0
+        dt = 1.0 / self.p['rate'] if self.last_step_time is None else now - self.last_step_time
+        self.last_step_time = now
+        self._update_wind(t)
+
+        stale = now - self.last_nominal_time > self.p['cmd_timeout']
+        if stale:   # controller stopped (end of run): stop the robot, no disturbance
+            self.queue.clear()
+            self.delayed = self.lagged = (0.0, 0.0)
+            self._publish_cmd(0.0, 0.0)
+            return
+
+        v, w = self._actuator_disturbance(t, *self.nominal)
+        self.queue.append((now, v, w))
+        while self.queue and now - self.queue[0][0] >= self.p['actuator.delay']:
+            _, dv, dw = self.queue.popleft()
+            self.delayed = (dv, dw)
+        tau = self.p['actuator.lag_tau']
+        if tau > 0.0:
+            a = dt / (tau + dt)
+            self.lagged = tuple(y + a * (u - y) for y, u in zip(self.lagged, self.delayed))
+        else:
+            self.lagged = self.delayed
+        self._publish_cmd(*self.lagged)
+
+    def _publish_cmd(self, v, w):
+        msg = TwistStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = 'base_footprint'
+        msg.twist.linear.x, msg.twist.angular.z = float(v), float(w)
+        self.cmd_pub.publish(msg)
+
+    # ------------------------------------------------------------------ wind gust
+    def _update_wind(self, t):
+        a = self.p
+        if not a['wind.enabled']:
+            return
+        if self.wind_state == 'idle' and t >= a['wind.start']:
+            msg = EntityWrench()
+            msg.header.stamp = self.get_clock().now().to_msg()
+            msg.entity.name = a['robot_name']
+            msg.entity.type = Entity.MODEL
+            msg.wrench.force.x = float(a['wind.force_x'])
+            msg.wrench.force.y = float(a['wind.force_y'])
+            self.wrench_pub.publish(msg)
+            self.wind_state = 'active'
+            self.get_logger().info(
+                f"Wind gust ON: F=({a['wind.force_x']}, {a['wind.force_y']}) N "
+                f"for {a['wind.duration']} s")
+        elif self.wind_state == 'active' and t >= a['wind.start'] + a['wind.duration']:
+            msg = Entity()
+            msg.name = a['robot_name']
+            msg.type = Entity.MODEL
+            self.clear_pub.publish(msg)
+            self.wind_state = 'done'
+            self.get_logger().info('Wind gust OFF')
+        force = (a['wind.force_x'], a['wind.force_y']) if self.wind_state == 'active' else (0, 0)
+        out = WrenchStamped()
+        out.header.stamp = self.get_clock().now().to_msg()
+        out.header.frame_id = 'world'
+        out.wrench.force.x, out.wrench.force.y = float(force[0]), float(force[1])
+        self.wind_pub.publish(out)
+
+    # ----------------------------------------------------------------- sensor side
+    def _on_pose(self, msg: Odometry, in_world_frame: bool):
+        """Express the pose in the world frame and add measurement errors.
+
+        The wheel odometry starts at the spawn pose; the ground truth is already in the
+        world frame. Velocities are in the robot body frame in both cases."""
+        a = self.p
+        t = 0.0 if self.t0 is None else self._now() - self.t0
+        x0, y0, yaw0 = (0.0, 0.0, 0.0) if in_world_frame else (
+            a['spawn_x'], a['spawn_y'], a['spawn_yaw'])
+        c, s = math.cos(yaw0), math.sin(yaw0)
+        px, py = msg.pose.pose.position.x, msg.pose.pose.position.y
+        x = x0 + c * px - s * py + a['sensor.pos_bias_x']
+        y = y0 + s * px + c * py + a['sensor.pos_bias_y']
+        yaw = yaw0 + yaw_from_quaternion(msg.pose.pose.orientation)
+        yaw += a['sensor.yaw_drift_rate'] * t
+        v, w = msg.twist.twist.linear.x, msg.twist.twist.angular.z
+        if self.t0 is not None:   # noise only once the run has started
+            x += self._noise(a['sensor.pos_noise_std'])
+            y += self._noise(a['sensor.pos_noise_std'])
+            yaw += self._noise(a['sensor.yaw_noise_std'])
+            v += self._noise(a['sensor.vel_noise_std'])
+            w += self._noise(a['sensor.yaw_rate_noise_std'])
+        yaw = math.atan2(math.sin(yaw), math.cos(yaw))
+
+        out = Odometry()
+        out.header.stamp = msg.header.stamp
+        out.header.frame_id = 'world'
+        out.child_frame_id = msg.child_frame_id
+        out.pose.pose.position.x, out.pose.pose.position.y = x, y
+        out.pose.pose.orientation.z = math.sin(yaw / 2.0)
+        out.pose.pose.orientation.w = math.cos(yaw / 2.0)
+        out.twist.twist.linear.x, out.twist.twist.angular.z = v, w
+        self.odom_pub.publish(out)
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = DisturbanceInjectorNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

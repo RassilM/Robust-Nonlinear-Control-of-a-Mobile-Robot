@@ -1,0 +1,21 @@
+# Realistic combination: parameter errors + actuator dynamics + delay + noise + wind gust.
+disturbance_injector:
+  ros__parameters:
+    seed: 42
+    actuator.gain_v: 0.95
+    actuator.gain_w: 1.10
+    actuator.sine_amp_v: 0.01
+    actuator.sine_amp_w: 0.10
+    actuator.sine_freq: 0.05
+    actuator.noise_std_v: 0.005
+    actuator.noise_std_w: 0.05
+    actuator.delay: 0.05
+    actuator.lag_tau: 0.10
+    sensor.pos_noise_std: 0.003
+    sensor.yaw_noise_std: 0.005
+    sensor.vel_noise_std: 0.003
+    sensor.yaw_rate_noise_std: 0.01
+    wind.enabled: true
+    wind.start: 70.0
+    wind.duration: 2.0
+    wind.force_y: 15.0

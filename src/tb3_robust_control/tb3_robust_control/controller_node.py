@@ -1,0 +1,258 @@
+"""ROS 2 node: trajectory tracking controller for the TurtleBot3.
+
+Subscribes
+    odom_topic          (nav_msgs/Odometry)       measured pose, world frame (possibly noisy)
+    ground_truth_topic  (nav_msgs/Odometry)       true pose from Gazebo, used for logging only
+    applied_cmd_topic   (geometry_msgs/TwistStamped) command actually sent to the robot (logging)
+    /disturbance/wind   (geometry_msgs/WrenchStamped) external force applied by Gazebo (logging)
+Publishes
+    cmd_topic           (geometry_msgs/TwistStamped) nominal command (before disturbances)
+    /reference/path, /reference/pose, /tracking/true_path, /tracking/measured_path (RViz)
+    /tracking/error     (geometry_msgs/Vector3Stamped) e_x, e_y, e_theta (true pose)
+At the end of the run, writes <log_dir>/<run_name>.csv and .json and prints the metrics.
+"""
+
+import csv
+from datetime import datetime
+import json
+import math
+import os
+
+from geometry_msgs.msg import PoseStamped, TwistStamped, Vector3Stamped, WrenchStamped
+from nav_msgs.msg import Odometry, Path
+import rclpy
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
+
+from .controllers import (make_controller, RobotState, saturate_box, saturate_diamond,
+                          wrap_angle)
+from .metrics import compute_metrics, format_metrics
+from .trajectories import make_trajectory
+
+CSV_FIELDS = ['t', 'x_ref', 'y_ref', 'theta_ref', 'v_ref', 'w_ref',
+              'x_meas', 'y_meas', 'theta_meas', 'x_true', 'y_true', 'theta_true',
+              'v_cmd', 'w_cmd', 'v_applied', 'w_applied', 'wind_fx', 'wind_fy']
+
+
+def yaw_from_quaternion(q) -> float:
+    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+def odom_to_state(msg: Odometry) -> RobotState:
+    p, tw = msg.pose.pose, msg.twist.twist
+    return RobotState(p.position.x, p.position.y, yaw_from_quaternion(p.orientation),
+                      tw.linear.x, tw.angular.z)
+
+
+class TrackingControllerNode(Node):
+
+    def __init__(self):
+        super().__init__('tracking_controller',
+                         automatically_declare_parameters_from_overrides=True)
+        p = self._param
+        self.controller_name = p('controller', 'inh_smc')
+        self.trajectory_name = p('trajectory', 'figure8')
+        self.duration = p('duration', 180.0)
+        self.rate = p('control_rate', 30.0)
+        self.start_delay = p('start_delay', 2.0)
+        self.saturation = p('saturation', 'diamond')
+        wheel_radius = p('wheel_radius', 0.033)
+        self.v_wheel_max = wheel_radius * p('wheel_max_rpm', 61.0) * 2.0 * math.pi / 60.0
+        self.half_track = 0.5 * p('wheel_separation', 0.160)
+        self.box_v_max = p('box_v_max', 0.22)
+        self.box_w_max = p('box_w_max', 2.84)
+        self.frame_id = p('frame_id', 'world')
+        self.auto_shutdown = p('auto_shutdown', False)
+        log_dir = os.path.expanduser(p('log_dir', '~/rnc_results'))
+        run_name = p('run_name', '') or '_'.join([
+            datetime.now().strftime('%Y%m%d_%H%M%S'), self.controller_name,
+            self.trajectory_name, p('scenario', 'nominal')])
+        self.log_path = os.path.join(log_dir, run_name)
+
+        traj_params = {k: p(f'trajectory_params.{self.trajectory_name}.{k}', 0.0)
+                       for k in ('period', 'amplitude', 'radius', 'amplitude_x', 'amplitude_y')}
+        self.trajectory = make_trajectory(self.trajectory_name, **traj_params)
+        gains = {name: param.value for name, param in
+                 self.get_parameters_by_prefix(f'gains.{self.controller_name}').items()}
+        self.controller = make_controller(self.controller_name, **gains)
+
+        self.cmd_pub = self.create_publisher(TwistStamped, p('cmd_topic', '/cmd_vel_nominal'), 10)
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.ref_path_pub = self.create_publisher(Path, '/reference/path', latched)
+        self.ref_pose_pub = self.create_publisher(PoseStamped, '/reference/pose', 10)
+        self.true_path_pub = self.create_publisher(Path, '/tracking/true_path', 10)
+        self.meas_path_pub = self.create_publisher(Path, '/tracking/measured_path', 10)
+        self.error_pub = self.create_publisher(Vector3Stamped, '/tracking/error', 10)
+
+        self.create_subscription(Odometry, p('odom_topic', '/odom_measured'), self._on_odom, 10)
+        self.create_subscription(Odometry, p('ground_truth_topic', '/ground_truth/odom'),
+                                 self._on_ground_truth, 10)
+        self.create_subscription(TwistStamped, p('applied_cmd_topic', '/cmd_vel'),
+                                 self._on_applied_cmd, 10)
+        self.create_subscription(WrenchStamped, '/disturbance/wind', self._on_wind, 10)
+
+        self.measured = None
+        self.truth = None
+        self.applied = (0.0, 0.0)
+        self.wind = (0.0, 0.0)
+        self.first_odom_time = None
+        self.t0 = None
+        self.t_prev = None
+        self.rows = []
+        self.true_path = Path()
+        self.meas_path = Path()
+        self.done = False
+        self.timer = self.create_timer(1.0 / self.rate, self._step)
+
+        self.get_logger().info(
+            f'controller={self.controller_name} gains={gains} trajectory={self.trajectory_name} '
+            f'(period {self.trajectory.period:.1f} s) duration={self.duration:.0f} s '
+            f'saturation={self.saturation} -> logging to {self.log_path}.csv')
+
+    # ------------------------------------------------------------------ helpers
+    def _param(self, name, default):
+        if not self.has_parameter(name):
+            self.declare_parameter(name, default)
+        return self.get_parameter(name).value
+
+    def _now(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def _pose_stamped(self, x, y, theta, stamp) -> PoseStamped:
+        msg = PoseStamped()
+        msg.header.frame_id = self.frame_id
+        msg.header.stamp = stamp
+        msg.pose.position.x, msg.pose.position.y = x, y
+        msg.pose.orientation.z = math.sin(theta / 2.0)
+        msg.pose.orientation.w = math.cos(theta / 2.0)
+        return msg
+
+    def _saturate(self, v, w):
+        if self.saturation == 'diamond':
+            return saturate_diamond(v, w, self.v_wheel_max, self.half_track)
+        if self.saturation == 'box':
+            return saturate_box(v, w, self.box_v_max, self.box_w_max)
+        return v, w
+
+    def _publish_cmd(self, v, w):
+        msg = TwistStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = 'base_footprint'
+        msg.twist.linear.x, msg.twist.angular.z = float(v), float(w)
+        self.cmd_pub.publish(msg)
+
+    # ---------------------------------------------------------------- callbacks
+    def _on_odom(self, msg):
+        self.measured = odom_to_state(msg)
+        if self.first_odom_time is None:
+            self.first_odom_time = self._now()
+
+    def _on_ground_truth(self, msg):
+        self.truth = odom_to_state(msg)
+
+    def _on_applied_cmd(self, msg):
+        self.applied = (msg.twist.linear.x, msg.twist.angular.z)
+
+    def _on_wind(self, msg):
+        self.wind = (msg.wrench.force.x, msg.wrench.force.y)
+
+    def _publish_reference_path(self):
+        path = Path()
+        path.header.frame_id = self.frame_id
+        path.header.stamp = self.get_clock().now().to_msg()
+        n = max(2, int(self.duration / 0.2))
+        for k in range(n + 1):
+            ref = self.trajectory.sample(self.duration * k / n)
+            path.poses.append(self._pose_stamped(ref.x, ref.y, ref.theta, path.header.stamp))
+        self.ref_path_pub.publish(path)
+
+    def _step(self):
+        if self.done or self.measured is None:
+            return
+        now = self._now()
+        if self.t0 is None:
+            if now - self.first_odom_time < self.start_delay:
+                return
+            self.t0 = now
+            self.controller.reset(self.trajectory.sample(0.0))
+            self._publish_reference_path()
+            self.get_logger().info('Tracking started.')
+        t = now - self.t0
+        if t > self.duration:
+            self._finish()
+            return
+        dt = 1.0 / self.rate if self.t_prev is None else max(t - self.t_prev, 1e-4)
+        self.t_prev = t
+
+        ref = self.trajectory.sample(t)
+        meas = self.measured
+        v, w = self.controller.compute(dt, meas, ref)
+        v, w = self._saturate(v, w)
+        self.controller.notify_applied(v, w)
+        self._publish_cmd(v, w)
+
+        truth = self.truth or meas
+        stamp = self.get_clock().now().to_msg()
+        self.rows.append([t, ref.x, ref.y, ref.theta, ref.v, ref.w,
+                          meas.x, meas.y, meas.theta, truth.x, truth.y, truth.theta,
+                          v, w, self.applied[0], self.applied[1], self.wind[0], self.wind[1]])
+
+        err = Vector3Stamped()
+        err.header.stamp, err.header.frame_id = stamp, self.frame_id
+        err.vector.x, err.vector.y = truth.x - ref.x, truth.y - ref.y
+        err.vector.z = wrap_angle(truth.theta - ref.theta)
+        self.error_pub.publish(err)
+        self.ref_pose_pub.publish(self._pose_stamped(ref.x, ref.y, ref.theta, stamp))
+        if len(self.rows) % max(1, int(self.rate / 5)) == 0:   # paths at ~5 Hz
+            for path, pub, s in ((self.true_path, self.true_path_pub, truth),
+                                 (self.meas_path, self.meas_path_pub, meas)):
+                path.header.frame_id, path.header.stamp = self.frame_id, stamp
+                path.poses.append(self._pose_stamped(s.x, s.y, s.theta, stamp))
+                pub.publish(path)
+
+    def _finish(self, interrupted=False):
+        self.done = True
+        try:
+            for _ in range(3):
+                self._publish_cmd(0.0, 0.0)
+        except Exception:   # context already shut down (Ctrl+C)
+            pass
+        if len(self.rows) < 2:
+            self.get_logger().warn('Run too short, nothing logged.')
+            return
+        os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
+        with open(self.log_path + '.csv', 'w', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(CSV_FIELDS)
+            writer.writerows(self.rows)
+        cols = list(zip(*self.rows))
+        t, xr, yr, xt, yt = cols[0], cols[1], cols[2], cols[9], cols[10]
+        metrics = compute_metrics(t, [a - b for a, b in zip(xt, xr)],
+                                  [a - b for a, b in zip(yt, yr)], cols[12], cols[13])
+        with open(self.log_path + '.json', 'w') as f:
+            json.dump({'controller': self.controller_name, 'trajectory': self.trajectory_name,
+                       'metrics': metrics}, f, indent=2)
+        status = 'interrupted (partial run saved)' if interrupted else 'finished'
+        self.get_logger().info(f'Run {status}. {format_metrics(metrics)}')
+        self.get_logger().info(f'Saved {self.log_path}.csv / .json '
+                               f'(plot: ros2 run tb3_robust_control plot_results {self.log_path}.csv)')
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = TrackingControllerNode()
+    try:
+        while rclpy.ok() and not (node.done and node.auto_shutdown):
+            rclpy.spin_once(node, timeout_sec=0.1)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        if not node.done:
+            node._finish(interrupted=True)
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
