@@ -12,11 +12,19 @@ CONTROLLERS = ['kanayama', 'fbsmc', 'inh_smc']
 
 
 @pytest.mark.parametrize('name', sorted(TRAJECTORIES))
-def test_trajectories_start_at_origin_heading_x(name):
-    ref = make_trajectory(name).sample(0.0)
-    assert abs(ref.x) < 1e-9 and abs(ref.y) < 1e-9
-    assert abs(ref.theta) < 1e-9
+def test_start_pose_is_the_reference_at_t0(name):
+    traj = make_trajectory(name, center_x=0.3, center_y=-0.2)
+    ref = traj.sample(0.0)
+    assert traj.start_pose() == pytest.approx((ref.x, ref.y, ref.theta))
     assert ref.v > 0.03
+
+
+@pytest.mark.parametrize('name', sorted(TRAJECTORIES))
+def test_trajectories_fit_in_the_2m_robot_area(name):
+    traj = make_trajectory(name)
+    for k in range(4000):
+        ref = traj.sample(k * traj.period / 4000)
+        assert max(abs(ref.x), abs(ref.y)) <= 0.8 + 1e-9
 
 
 @pytest.mark.parametrize('name', sorted(TRAJECTORIES))

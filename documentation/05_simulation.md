@@ -27,29 +27,60 @@
 **Pourquoi un nœud d'injection séparé ?** Le contrôleur ne sait pas qu'il est perturbé : il voit seulement une mesure
 et envoie une commande, comme sur le robot réel. Le même contrôleur sera donc utilisé tel quel sur le TurtleBot3 réel.
 
-## 2. Monde de simulation
+## 2. Mondes de simulation
 
-- **Sans obstacles**, sans dépendance Internet (sol et lumière définis localement, contrairement au monde vide officiel).
-- **Grille au sol** de 8 × 8 m (traits fins tous les 0,5 m, épais tous les 1 m), axe x en rouge, axe y en vert.
+### 2.1 La chambre (`world:=room`, par défaut)
+
+Une chambre meublée de 6 × 5 m (murs de 2,5 m), construite en formes simples (aucun téléchargement) :
+
+| Élément | Position |
+|---|---|
+| Lit double, tête de lit et tableau au mur | coin nord-ouest |
+| Table de nuit avec lampe | à côté du lit |
+| Armoire | mur nord, côté est |
+| Bureau avec écran, clavier et tasse, chaise de bureau | mur est |
+| Bibliothèque garnie de livres | mur sud, côté ouest |
+| Plante en pot | coin sud-est |
+| Porte (mur sud), fenêtre (mur ouest) | décor uniquement |
+
+La **zone du robot** est le carré libre de **2 × 2 m au centre de la pièce** : tapis clair, bordure jaune, grille de 0,5 m.
+Tous les meubles sont à au moins 0,5 m de la zone, ce qui laisse une bande libre si une perturbation fait sortir le robot.
+Au lancement, la caméra Gazebo se place automatiquement au-dessus du coin sud-ouest, tournée vers la zone. RViz affiche
+le contour jaune de la zone.
+
+Pour déplacer la zone, il faut modifier `zone.center_x/center_y` dans `config/controllers.yaml` **et** la disposition des
+meubles dans `worlds/room.sdf`.
+
+### 2.2 Le monde vide (`world:=empty`)
+
+Sol gris avec une grille de 8 × 8 m (traits tous les 0,5 m), axe x en rouge et axe y en vert.
+
+### 2.3 Physique commune aux deux mondes
+
 - **Frottement** : le moteur physique (DART) retient le plus petit coefficient des deux surfaces en contact. Le sol a donc
   μ = 100, et c'est le frottement des roues (argument `wheel_friction`, 1,0 par défaut) qui fixe l'adhérence effective.
   La roulette arrière, non définie dans le modèle officiel, frottait comme un patin (≈ 40 % du poids) : elle est rendue
   quasi sans frottement (μ = 0,01) pour imiter une bille.
 - **Vérité terrain** : un plugin `OdometryPublisher` ajouté au modèle publie la pose réelle (`/ground_truth/odom`, 50 Hz).
   Elle sert à évaluer le suivi et, par défaut, de mesure pour le contrôleur (comme une capture de mouvement).
+- **Performances** : sur un portable hybride (Intel UHD + GTX 1650), afficher Gazebo avec la puce Intel ralentit toute la
+  simulation (facteur temps réel ≈ 0,3). Avec `nvidia_gpu:=auto` (défaut), Gazebo et RViz s'affichent avec la carte NVIDIA
+  et la simulation tourne en temps réel. Les résultats ne dépendent pas de ce facteur (tout est cadencé sur l'horloge
+  simulée), seul le temps d'attente change.
 
 ## 3. Trajectoires de référence
 
-Toutes commencent à l'origine avec un cap nul, là où le robot apparaît. Elles respectent le losange des vitesses de roue
-avec une marge d'environ 30 %.
+Toutes sont **centrées sur la zone du robot** et restent à moins de 0,8 m de son centre (rayon du robot : 0,105 m). Le
+robot apparaît au point de départ de la référence ; `x0`, `y0`, `yaw0` ajoutent un décalage pour tester une erreur
+initiale. Les vitesses respectent le losange des vitesses de roue avec une marge d'environ 30 %.
 
 | Nom | Définition | Taille | Vitesse |
 |---|---|---|---|
-| `figure8` (défaut) | $`x = \frac{A}{2}\sin 2u`$, $`y = A(\cos u - 1)`$, $`A = 1{,}5`$ m, période 90 s | x ∈ [−0,75 ; 0,75], y ∈ [−3 ; 0] m | 0,07 à 0,15 m/s |
-| `circle` | rayon 1 m, période 62,8 s | — | 0,10 m/s |
-| `lissajous` | rapport 2:3, $`1{,}2 \times 0{,}8`$ m, période 157 s | — | 0,04 à 0,14 m/s |
+| `figure8` (défaut) | $`x = 0{,}8\sin u`$, $`y = 0{,}6\sin 2u`$, période 75 s | 1,6 × 1,2 m | 0,05 à 0,12 m/s |
+| `circle` | rayon 0,75 m, période 50 s | 1,5 × 1,5 m | 0,094 m/s |
+| `lissajous` | $`x = 0{,}8\sin 2u`$, $`y = 0{,}8\sin 3u`$, période 140 s | 1,6 × 1,6 m | 0,03 à 0,13 m/s |
 
-L'article ne précise pas sa trajectoire. Le huit choisi a une taille comparable à sa figure 2, et sa vitesse ne s'annule
+L'article ne précise pas sa trajectoire. Le huit est une forme classique pour ce type d'essai, et sa vitesse ne s'annule
 jamais (pas de singularité $`v = 0`$).
 
 ## 4. Loi de Rehman et al. (2025) reconstruite
@@ -195,8 +226,9 @@ seulement une erreur bornée qui se résorbe (voir `02_modelisation_turtlebot3.m
 
 ## 7. Résultats de validation (première campagne)
 
-Conditions : trajectoire `figure8`, 120 s par essai, retour par la pose vraie (`feedback:=ground_truth`), gains par défaut
-(gains de l'article pour l'INH-SMC), saturation « losange », 2026-10-06. Métriques calculées sur la pose vraie.
+Conditions : monde vide et **premier huit, plus grand** (1,5 × 3 m, période 90 s, avant le passage à la chambre et à la
+zone de 2 × 2 m), 120 s par essai, retour par la pose vraie (`feedback:=ground_truth`), gains par défaut (gains de
+l'article pour l'INH-SMC), saturation « losange », 2026-10-06. Métriques calculées sur la pose vraie.
 « — » : essai non réalisé.
 
 | Scénario | INH-SMC : RMSE / max [mm] | FBSMC : RMSE / max [mm] | Kanayama : RMSE / max [mm] | $`P_{avg}`$ INH / FBSMC / Kan. |

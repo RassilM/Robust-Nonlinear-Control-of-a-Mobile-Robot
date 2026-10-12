@@ -34,14 +34,21 @@ tracking_controller:
         ky: 25.0
         kth: 10.0
 
-    trajectory_params:
-      figure8:                  # x in [-0.75, 0.75] m, y in [-3, 0] m, v_r in [0.07, 0.15] m/s
-        amplitude: 1.5
-        period: 90.0
-      circle:                   # radius 1 m, v_r = 0.1 m/s
-        radius: 1.0
-        period: 62.83
-      lissajous:                # 2:3 Lissajous, v_r in [0.04, 0.14] m/s
-        amplitude_x: 1.2
+    # Robot area: free square of the room world, all trajectories are centered on it
+    zone:
+      center_x: 0.0             # [m]
+      center_y: 0.0             # [m]
+      size: 2.0                 # [m] side of the square
+
+    trajectory_params:          # sizes chosen to stay within +/- 0.8 m of the zone center
+      figure8:                  # x = 0.8 sin(u), y = 0.6 sin(2u): v_r in [0.05, 0.12] m/s
+        amplitude_x: 0.8
+        amplitude_y: 0.6
+        period: 75.0
+      circle:                   # radius 0.75 m, v_r = 0.094 m/s
+        radius: 0.75
+        period: 50.0
+      lissajous:                # 2:3 Lissajous 1.6 m x 1.6 m, v_r in [0.03, 0.13] m/s
+        amplitude_x: 0.8
         amplitude_y: 0.8
-        period: 157.0
+        period: 140.0

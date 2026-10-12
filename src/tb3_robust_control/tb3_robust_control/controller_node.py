@@ -7,7 +7,8 @@ Subscribes
     /disturbance/wind   (geometry_msgs/WrenchStamped) external force applied by Gazebo (logging)
 Publishes
     cmd_topic           (geometry_msgs/TwistStamped) nominal command (before disturbances)
-    /reference/path, /reference/pose, /tracking/true_path, /tracking/measured_path (RViz)
+    /reference/path, /reference/pose, /tracking/true_path, /tracking/measured_path,
+    /tracking/zone (visualization_msgs/Marker): outline of the robot area (RViz)
     /tracking/error     (geometry_msgs/Vector3Stamped) e_x, e_y, e_theta (true pose)
 At the end of the run, writes <log_dir>/<run_name>.csv and .json and prints the metrics.
 """
@@ -18,12 +19,13 @@ import json
 import math
 import os
 
-from geometry_msgs.msg import PoseStamped, TwistStamped, Vector3Stamped, WrenchStamped
+from geometry_msgs.msg import Point, PoseStamped, TwistStamped, Vector3Stamped, WrenchStamped
 from nav_msgs.msg import Odometry, Path
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from visualization_msgs.msg import Marker
 
 from .controllers import (make_controller, RobotState, saturate_box, saturate_diamond,
                           wrap_angle)
@@ -70,9 +72,11 @@ class TrackingControllerNode(Node):
             self.trajectory_name, p('scenario', 'nominal')])
         self.log_path = os.path.join(log_dir, run_name)
 
+        self.zone = (p('zone.center_x', 0.0), p('zone.center_y', 0.0), p('zone.size', 2.0))
         traj_params = {k: p(f'trajectory_params.{self.trajectory_name}.{k}', 0.0)
-                       for k in ('period', 'amplitude', 'radius', 'amplitude_x', 'amplitude_y')}
-        self.trajectory = make_trajectory(self.trajectory_name, **traj_params)
+                       for k in ('period', 'radius', 'amplitude_x', 'amplitude_y')}
+        self.trajectory = make_trajectory(self.trajectory_name, center_x=self.zone[0],
+                                          center_y=self.zone[1], **traj_params)
         gains = {name: param.value for name, param in
                  self.get_parameters_by_prefix(f'gains.{self.controller_name}').items()}
         self.controller = make_controller(self.controller_name, **gains)
@@ -80,6 +84,7 @@ class TrackingControllerNode(Node):
         self.cmd_pub = self.create_publisher(TwistStamped, p('cmd_topic', '/cmd_vel_nominal'), 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.ref_path_pub = self.create_publisher(Path, '/reference/path', latched)
+        self.zone_pub = self.create_publisher(Marker, '/tracking/zone', latched)
         self.ref_pose_pub = self.create_publisher(PoseStamped, '/reference/pose', 10)
         self.true_path_pub = self.create_publisher(Path, '/tracking/true_path', 10)
         self.meas_path_pub = self.create_publisher(Path, '/tracking/measured_path', 10)
@@ -104,6 +109,7 @@ class TrackingControllerNode(Node):
         self.meas_path = Path()
         self.done = False
         self.timer = self.create_timer(1.0 / self.rate, self._step)
+        self._publish_zone()
 
         self.get_logger().info(
             f'controller={self.controller_name} gains={gains} trajectory={self.trajectory_name} '
@@ -156,6 +162,21 @@ class TrackingControllerNode(Node):
 
     def _on_wind(self, msg):
         self.wind = (msg.wrench.force.x, msg.wrench.force.y)
+
+    def _publish_zone(self):
+        cx, cy, size = self.zone
+        marker = Marker()
+        marker.header.frame_id = self.frame_id
+        marker.header.stamp = self.get_clock().now().to_msg()
+        marker.ns, marker.id = 'zone', 0
+        marker.type, marker.action = Marker.LINE_STRIP, Marker.ADD
+        marker.pose.orientation.w = 1.0
+        marker.scale.x = 0.03
+        marker.color.r, marker.color.g, marker.color.b, marker.color.a = 1.0, 0.8, 0.1, 1.0
+        h = size / 2.0
+        for dx, dy in ((-h, -h), (h, -h), (h, h), (-h, h), (-h, -h)):
+            marker.points.append(Point(x=cx + dx, y=cy + dy, z=0.0))
+        self.zone_pub.publish(marker)
 
     def _publish_reference_path(self):
         path = Path()

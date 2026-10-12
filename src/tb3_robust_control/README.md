@@ -1,7 +1,8 @@
 # tb3_robust_control
 
-ROS 2 Jazzy package to simulate robust nonlinear **trajectory tracking** of a **TurtleBot3 Burger** in an
-obstacle-free Gazebo world, inject **noise and disturbances**, and measure the tracking performance.
+ROS 2 Jazzy package to simulate robust nonlinear **trajectory tracking** of a **TurtleBot3 Burger** in a
+furnished bedroom (free 2 m × 2 m robot area) in Gazebo, inject **noise and disturbances**, and measure the
+tracking performance.
 
 ```
  trajectory ──► controller_node ──/cmd_vel_nominal──► disturbance_node ──/cmd_vel──────────► Gazebo
@@ -34,10 +35,10 @@ source install/setup.bash
 ros2 launch tb3_robust_control simulation.launch.py
 ```
 
-This opens Gazebo (obstacle-free world with a 0.5 m floor grid) and RViz (top view), and the robot tracks a
-figure-eight with the controller of Rehman et al. (2025) for 180 s. In RViz:
-**green** = reference path, **blue** = true path, **orange** = measured path (what the controller sees),
-green arrow = current reference pose.
+This opens Gazebo (furnished bedroom, camera placed above the robot area) and RViz (top view), and the robot
+tracks a figure-eight with the controller of Rehman et al. (2025) for 180 s. In RViz:
+**yellow** = 2 m × 2 m robot area, **green** = reference path, **blue** = true path, **orange** = measured path
+(what the controller sees), green arrow = current reference pose.
 
 At the end, the metrics are printed and the run is saved in `~/rnc_results/` (CSV + JSON):
 
@@ -50,18 +51,44 @@ ros2 run tb3_robust_control plot_results ~/rnc_results/<run>.csv
 | Argument | Default | Values |
 |---|---|---|
 | `controller` | `inh_smc` | `inh_smc` (Rehman et al. 2025), `fbsmc` (classical flatness-based SMC), `kanayama` (baseline) |
-| `trajectory` | `figure8` | `figure8`, `circle`, `lissajous` (all start at the origin, heading +x) |
+| `trajectory` | `figure8` | `figure8`, `circle`, `lissajous` (centered on the robot area, see below) |
+| `world` | `room` | `room` (furnished bedroom), `empty` (floor grid only) or a path to an SDF world named `rnc_world` |
 | `scenario` | `nominal` | a file of `config/scenarios/` (without `.yaml`) or a path to your own YAML |
 | `duration` | `180.0` | tracking duration [s] |
 | `feedback` | `ground_truth` | pose used by the controller: `ground_truth` (motion-capture-like) or `odom` (wheel odometry) |
-| `x0`, `y0`, `yaw0` | `0.0` | initial pose of the robot (the reference starts at the origin): initial-error tests |
+| `x0`, `y0`, `yaw0` | `0.0` | offset of the robot from the start pose of the reference (initial-error tests) |
 | `wheel_friction` | `1.0` | wheel/floor friction coefficient (lower = more slip) |
 | `saturation` | `diamond` | `diamond` (wheel-speed limits), `box` (independent v / ω, as in the paper), `none` |
 | `gui`, `rviz` | `true` | start the Gazebo GUI / RViz |
+| `nvidia_gpu` | `auto` | render the GUIs on the NVIDIA GPU of hybrid laptops (`auto` if `nvidia-smi` exists, `true`, `false`) |
 | `auto_shutdown` | `false` | stop everything at the end of the run |
 | `log_dir`, `run_name` | `~/rnc_results`, auto | where and under which name the run is saved |
 
-Controller gains and trajectory sizes are in [`config/controllers.yaml`](config/controllers.yaml).
+Controller gains, trajectory sizes and the robot area are in [`config/controllers.yaml`](config/controllers.yaml).
+
+## World and trajectories
+
+**Room** (`worlds/room.sdf`, default): a 6 m × 5 m bedroom with a bed, a nightstand and its lamp, a wardrobe,
+a desk with a screen and a chair, a bookshelf, a plant, a door, a window and a painting, built from simple shapes
+(no download needed). The **robot area** is the free 2 m × 2 m square at the center of the room (light mat,
+yellow tape, 0.5 m grid); the furniture is at least 0.5 m away from it.
+
+All trajectories are centered on the robot area and stay within ±0.8 m of its center (robot radius 0.105 m);
+the robot is spawned at the start pose of the reference:
+
+| Trajectory | Definition | Size | Reference speed |
+|---|---|---|---|
+| `figure8` | $`x = 0.8 \sin u`$, $`y = 0.6 \sin 2u`$, period 75 s | 1.6 m × 1.2 m | 0.05 – 0.12 m/s |
+| `circle` | radius 0.75 m, period 50 s | 1.5 m × 1.5 m | 0.094 m/s |
+| `lissajous` | $`x = 0.8 \sin 2u`$, $`y = 0.8 \sin 3u`$, period 140 s | 1.6 m × 1.6 m | 0.03 – 0.13 m/s |
+
+To move the robot area, change `zone.center_x/center_y` in `config/controllers.yaml` **and** the furniture
+layout of `worlds/room.sdf`.
+
+**Performance on hybrid laptops**: rendering the Gazebo GUI on the integrated GPU slows the whole simulation down
+(real-time factor ≈ 0.3 measured on an Intel UHD + GTX 1650 laptop). With `nvidia_gpu:=auto` (default), the
+GUIs are rendered on the NVIDIA GPU (PRIME offload) and the simulation runs in real time. Simulation results do not
+depend on the real-time factor (everything runs on the simulation clock), only the waiting time does.
 
 ## Noise and disturbances
 

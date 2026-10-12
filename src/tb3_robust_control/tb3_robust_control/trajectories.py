@@ -2,8 +2,9 @@
 
 Every trajectory provides analytic position, velocity and acceleration, which the
 flatness-based controllers need. Trajectories are expressed in the world frame and
-normalized so that they start at the origin with a heading of 0 rad: the robot is
-spawned at the origin facing +x, so the odometry frame and the world frame coincide.
+centered on the robot area (center_x, center_y); with the default sizes they stay
+within +/- 0.8 m of the center, i.e. inside the 2 m x 2 m area of the room world with a
+margin for the robot body. The robot is spawned at the start pose of the reference.
 """
 
 from dataclasses import dataclass
@@ -38,97 +39,95 @@ class ReferenceSample:
 
 
 class Trajectory:
-    """Base class: subclasses implement `_raw(t)` returning (x, y, vx, vy, ax, ay)."""
+    """Base class: subclasses implement `_raw(u)`, a curve of the phase u = omega t
+    centered at the origin, returning (x, y, dx/du, dy/du, d2x/du2, d2y/du2)."""
 
     name = 'base'
 
-    def __init__(self, period: float):
+    def __init__(self, period: float, center_x: float = 0.0, center_y: float = 0.0):
         if period <= 0.0:
             raise ValueError('period must be positive')
         self.period = period
         self.omega = 2.0 * math.pi / period
-        x0, y0, vx0, vy0, _, _ = self._raw(0.0)
-        self._x0, self._y0 = x0, y0
-        heading0 = math.atan2(vy0, vx0)
-        self._c, self._s = math.cos(-heading0), math.sin(-heading0)
+        self.center_x, self.center_y = center_x, center_y
 
-    def _raw(self, t: float):
+    def _raw(self, u: float):
         raise NotImplementedError
 
-    def _rotate(self, x: float, y: float):
-        return self._c * x - self._s * y, self._s * x + self._c * y
-
     def sample(self, t: float) -> ReferenceSample:
-        x, y, vx, vy, ax, ay = self._raw(t)
-        px, py = self._rotate(x - self._x0, y - self._y0)
-        vx, vy = self._rotate(vx, vy)
-        ax, ay = self._rotate(ax, ay)
-        return ReferenceSample(px, py, vx, vy, ax, ay)
+        w = self.omega
+        x, y, dx, dy, ddx, ddy = self._raw(w * t)
+        return ReferenceSample(self.center_x + x, self.center_y + y,
+                               w * dx, w * dy, w * w * ddx, w * w * ddy)
+
+    def start_pose(self):
+        """(x, y, theta) of the reference at t = 0, where the robot is spawned."""
+        ref = self.sample(0.0)
+        return ref.x, ref.y, ref.theta
 
 
 class Circle(Trajectory):
-    """Circle of given radius, travelled counter-clockwise."""
+    """Circle travelled counter-clockwise, starting at its lowest point heading +x."""
 
     name = 'circle'
 
-    def __init__(self, radius: float = 1.0, period: float = 62.83):
+    def __init__(self, radius: float = 0.75, period: float = 50.0, **kwargs):
         self.radius = radius
-        super().__init__(period)
+        super().__init__(period, **kwargs)
 
-    def _raw(self, t):
-        r, w = self.radius, self.omega
-        u = w * t
-        return (r * math.sin(u), r * (1.0 - math.cos(u)),
-                r * w * math.cos(u), r * w * math.sin(u),
-                -r * w * w * math.sin(u), r * w * w * math.cos(u))
+    def _raw(self, u):
+        r = self.radius
+        return (r * math.sin(u), -r * math.cos(u),
+                r * math.cos(u), r * math.sin(u),
+                -r * math.sin(u), r * math.cos(u))
 
 
 class FigureEight(Trajectory):
-    """Lemniscate of Gerono with lobes along y, starting at its top point.
+    """Figure-eight x = A_x sin(u), y = A_y sin(2u), starting at its center crossing.
 
-    x = (A/2) sin(2u), y = A (cos(u) - 1). Speed lies in [0.66, 1.41] * A * omega,
-    so it never vanishes (no singularity of the flatness-based controllers).
+    The speed never vanishes (no singularity of the flatness-based controllers).
     """
 
     name = 'figure8'
 
-    def __init__(self, amplitude: float = 1.5, period: float = 90.0):
-        self.amplitude = amplitude
-        super().__init__(period)
+    def __init__(self, amplitude_x: float = 0.8, amplitude_y: float = 0.6,
+                 period: float = 75.0, **kwargs):
+        self.amplitude_x = amplitude_x
+        self.amplitude_y = amplitude_y
+        super().__init__(period, **kwargs)
 
-    def _raw(self, t):
-        a, w = self.amplitude, self.omega
-        u = w * t
-        return (0.5 * a * math.sin(2 * u), a * (math.cos(u) - 1.0),
-                a * w * math.cos(2 * u), -a * w * math.sin(u),
-                -2.0 * a * w * w * math.sin(2 * u), -a * w * w * math.cos(u))
+    def _raw(self, u):
+        a, b = self.amplitude_x, self.amplitude_y
+        return (a * math.sin(u), b * math.sin(2 * u),
+                a * math.cos(u), 2 * b * math.cos(2 * u),
+                -a * math.sin(u), -4 * b * math.sin(2 * u))
 
 
 class Lissajous(Trajectory):
-    """Lissajous curve with frequency ratio 2:3 (speed never vanishes)."""
+    """Lissajous curve with frequency ratio 2:3 (the speed never vanishes)."""
 
     name = 'lissajous'
 
-    def __init__(self, amplitude_x: float = 1.2, amplitude_y: float = 0.8,
-                 period: float = 157.0):
+    def __init__(self, amplitude_x: float = 0.8, amplitude_y: float = 0.8,
+                 period: float = 140.0, **kwargs):
         self.amplitude_x = amplitude_x
         self.amplitude_y = amplitude_y
-        super().__init__(period)
+        super().__init__(period, **kwargs)
 
-    def _raw(self, t):
-        ax_, ay_, w = self.amplitude_x, self.amplitude_y, self.omega
-        u = w * t
-        return (ax_ * math.sin(2 * u), ay_ * math.sin(3 * u),
-                2 * ax_ * w * math.cos(2 * u), 3 * ay_ * w * math.cos(3 * u),
-                -4 * ax_ * w * w * math.sin(2 * u), -9 * ay_ * w * w * math.sin(3 * u))
+    def _raw(self, u):
+        a, b = self.amplitude_x, self.amplitude_y
+        return (a * math.sin(2 * u), b * math.sin(3 * u),
+                2 * a * math.cos(2 * u), 3 * b * math.cos(3 * u),
+                -4 * a * math.sin(2 * u), -9 * b * math.sin(3 * u))
 
 
 TRAJECTORIES = {cls.name: cls for cls in (Circle, FigureEight, Lissajous)}
 
 
 def make_trajectory(name: str, **params) -> Trajectory:
-    """Build a trajectory by name, ignoring parameters that are left at 0 or None."""
+    """Build a trajectory by name; parameters left at None (or 0 for sizes) use defaults."""
     if name not in TRAJECTORIES:
         raise ValueError(f"unknown trajectory '{name}', choose from {sorted(TRAJECTORIES)}")
-    kwargs = {k: v for k, v in params.items() if v not in (None, 0, 0.0)}
+    kwargs = {k: v for k, v in params.items()
+              if v is not None and (k.startswith('center') or v != 0)}
     return TRAJECTORIES[name](**kwargs)

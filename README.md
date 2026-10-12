@@ -75,8 +75,8 @@ then $`e_i \to 0`$.
 
 Issues found in the paper, to be addressed before implementation:
 
-- **The reference trajectory is not specified** (only a ~150 s plot is given): a figure-eight of similar size is used
-  (x ∈ [−0.75, 0.75] m, y ∈ [−3, 0] m, period 90 s).
+- **The reference trajectory is not specified** (only a ~150 s plot is given): a figure-eight (1.6 m × 1.2 m,
+  period 75 s) is used, sized to fit the 2 m × 2 m robot area of the simulated room.
 - **Printed Eqs. (20)–(21) are inconsistent with the proof of Theorem 1**: the equivalent term uses
   $`\dot{\Gamma}_{i,d}`$ (velocity level) while $`\nu_i`$ acts at acceleration level, and the terms cancelling
   $`\dot{s}_i`$ in $`\dot{\sigma}_i`$ are missing. A control law consistent with the proof has been re-derived
@@ -106,8 +106,9 @@ ros2 launch tb3_robust_control simulation.launch.py                       # nomi
 ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_gust   # with a disturbance
 ```
 
-The robot tracks a figure-eight in an obstacle-free world. Gazebo and RViz show the reference, true and measured
-paths, and the metrics are saved to `~/rnc_results/`. Noise and disturbances (model mismatch, actuator
+The robot tracks a figure-eight in the free 2 m × 2 m area at the center of a furnished bedroom (bed, wardrobe,
+desk, bookshelf, ...). Gazebo and RViz show the reference, true and measured paths, and the metrics are saved to
+`~/rnc_results/`. Noise and disturbances (model mismatch, actuator
 disturbances, delay, sensor noise, wind gusts, wheel slip, odometry drift) are configured with YAML scenario files.
 See the [package README](src/tb3_robust_control/README.md) for all options.
 
@@ -120,7 +121,7 @@ Robust-Nonlinear-Control-of-a-Mobile-Robot/
 │   ├── tb3_robust_control/      # controllers, trajectories, ROS nodes, metrics, plotting
 │   ├── launch/                  # simulation.launch.py
 │   ├── config/                  # controller gains, bridge, disturbance scenarios
-│   ├── worlds/                  # obstacle-free Gazebo world
+│   ├── worlds/                  # Gazebo worlds: furnished room (2 m x 2 m robot area), empty
 │   ├── rviz/                    # RViz view
 │   └── test/                    # closed-loop unit tests (no ROS needed)
 ├── README.md

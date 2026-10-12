@@ -2,7 +2,7 @@
 <!--
   Obstacle-free world for trajectory tracking experiments (no internet resources needed).
   - 8 m x 8 m floor grid: thin lines every 0.5 m, thick lines every 1 m
-  - x axis in red, y axis in green (2 m long, from the origin = start of every trajectory)
+  - x axis in red, y axis in green (2 m long, from the origin = center of the trajectories)
   - floor friction mu = 100: the physics engine uses the smaller coefficient of the two
     surfaces in contact, so the wheel friction set at spawn time (launch argument
     wheel_friction) is the effective one

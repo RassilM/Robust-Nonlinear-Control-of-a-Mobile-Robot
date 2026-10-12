@@ -29,12 +29,25 @@ Visualization Manager:
         Y: 0
         Z: 0
       Plane: XY
-      Plane Cell Count: 16
+      Plane Cell Count: 8
       Reference Frame: <Fixed Frame>
+      Value: true
+    - Class: rviz_default_plugins/Marker
+      Enabled: true
+      Name: Robot area (2 m x 2 m)
+      Namespaces:
+        zone: true
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /tracking/zone
       Value: true
     - Class: rviz_default_plugins/Axes
       Enabled: true
-      Length: 0.5
+      Length: 0.3
       Name: World origin
       Radius: 0.02
       Reference Frame: world
@@ -197,11 +210,11 @@ Visualization Manager:
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.01
-      Scale: 140
+      Scale: 300
       Target Frame: <Fixed Frame>
       Value: TopDownOrtho (rviz_default_plugins)
       X: 0
-      Y: -1.5
+      Y: 0
     Saved: ~
 Window Geometry:
   Displays:

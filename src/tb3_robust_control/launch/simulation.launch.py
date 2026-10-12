@@ -2,13 +2,15 @@
 
 Example:
     ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc \
-        trajectory:=figure8 scenario:=wind_gust
+        trajectory:=figure8 scenario:=wind_gust world:=room
 
 Run `ros2 launch tb3_robust_control simulation.launch.py --show-args` for all arguments.
 """
 
+import math
 import os
 import re
+import shutil
 import tempfile
 
 from ament_index_python.packages import get_package_share_directory
@@ -19,17 +21,23 @@ from launch.actions import (AppendEnvironmentVariable, DeclareLaunchArgument,
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
+from tb3_robust_control.trajectories import make_trajectory
+import yaml
 
 ARGUMENTS = [
     ('controller', 'inh_smc', 'inh_smc (Rehman et al. 2025) | fbsmc | kanayama'),
     ('trajectory', 'figure8', 'figure8 | circle | lissajous'),
+    ('world', 'room', 'room (furnished bedroom with a free 2 m x 2 m robot area) | empty | path to an SDF '
+     'world named rnc_world'),
     ('scenario', 'nominal', 'name of a file in config/scenarios (without .yaml) or a path to a YAML file'),
     ('duration', '180.0', 'tracking duration [s]'),
     ('gui', 'true', 'start the Gazebo GUI'),
+    ('nvidia_gpu', 'auto', 'render the Gazebo GUI and RViz on the NVIDIA GPU of hybrid laptops (PRIME '
+     'offload): auto (if nvidia-smi is found) | true | false'),
     ('rviz', 'true', 'start RViz'),
-    ('x0', '0.0', 'initial x of the robot [m] (the reference starts at the origin)'),
-    ('y0', '0.0', 'initial y of the robot [m]'),
-    ('yaw0', '0.0', 'initial heading of the robot [rad] (the reference starts with heading 0)'),
+    ('x0', '0.0', 'initial x offset of the robot from the start of the reference [m]'),
+    ('y0', '0.0', 'initial y offset of the robot from the start of the reference [m]'),
+    ('yaw0', '0.0', 'initial heading offset of the robot from the reference heading [rad]'),
     ('feedback', 'ground_truth', 'pose used by the controller: ground_truth (motion-capture-like) '
      '| odom (wheel odometry, drifts like on the real robot)'),
     ('wheel_friction', '1.0', 'wheel/floor friction coefficient (lower = more slip)'),
@@ -74,13 +82,46 @@ def robot_sdf(tb3_share: str, wheel_friction: float) -> str:
     return path
 
 
+def gpu_environment(mode: str) -> dict:
+    """PRIME render offload: on hybrid laptops the GUIs otherwise run on the integrated GPU,
+    which slows the whole simulation down (real-time factor ~0.3 instead of 1)."""
+    if mode == 'false' or (mode == 'auto' and shutil.which('nvidia-smi') is None):
+        return {}
+    return {'__NV_PRIME_RENDER_OFFLOAD': '1', '__GLX_VENDOR_LIBRARY_NAME': 'nvidia'}
+
+
+def camera_command(cx: float, cy: float, env: dict) -> ExecuteProcess:
+    """Move the Gazebo GUI camera above the south-west corner, looking at the robot area
+    (retried until the GUI is ready)."""
+    x, y, z = cx - 2.0, cy - 3.0, 4.5
+    yaw = math.atan2(cy - y, cx - x)
+    pitch = math.atan2(z, math.hypot(cx - x, cy - y))
+    qw, qx = math.cos(yaw / 2) * math.cos(pitch / 2), -math.sin(yaw / 2) * math.sin(pitch / 2)
+    qy, qz = math.cos(yaw / 2) * math.sin(pitch / 2), math.sin(yaw / 2) * math.cos(pitch / 2)
+    req = (f'pose: {{position: {{x: {x}, y: {y}, z: {z}}}, '
+           f'orientation: {{x: {qx:.5f}, y: {qy:.5f}, z: {qz:.5f}, w: {qw:.5f}}}}}')
+    script = ('for i in $(seq 1 60); do gz service -s /gui/move_to/pose --reqtype gz.msgs.GUICamera '
+              f"--reptype gz.msgs.Boolean --timeout 2000 --req '{req}' | grep -q 'data: true' "
+              '&& exit 0; sleep 1; done')
+    return ExecuteProcess(cmd=['bash', '-c', script], additional_env=env, output='log')
+
+
+def reference_start_pose(params_file: str, trajectory: str):
+    """Start pose of the reference, computed like the controller node does."""
+    with open(params_file) as f:
+        cfg = yaml.safe_load(f)['tracking_controller']['ros__parameters']
+    zone = cfg.get('zone', {})
+    params = cfg.get('trajectory_params', {}).get(trajectory, {})
+    return make_trajectory(trajectory, center_x=zone.get('center_x', 0.0),
+                           center_y=zone.get('center_y', 0.0), **params).start_pose()
+
+
 def launch_setup(context):
     arg = {name: context.launch_configurations[name] for name, _, _ in ARGUMENTS}
     pkg = get_package_share_directory('tb3_robust_control')
     tb3 = get_package_share_directory('turtlebot3_gazebo')
     ros_gz_sim = get_package_share_directory('ros_gz_sim')
     use_gui = arg['gui'].lower() == 'true'
-    x0, y0, yaw0 = float(arg['x0']), float(arg['y0']), float(arg['yaw0'])
 
     scenario = arg['scenario']
     scenario_file = scenario if scenario.endswith('.yaml') else os.path.join(
@@ -90,7 +131,14 @@ def launch_setup(context):
         raise RuntimeError(f"scenario '{scenario}' not found. Available: {available}")
     scenario_name = os.path.splitext(os.path.basename(scenario_file))[0]
     params_file = arg['params_file'] or os.path.join(pkg, 'config', 'controllers.yaml')
-    world = os.path.join(pkg, 'worlds', 'rnc_world.sdf')
+    world = arg['world'] if arg['world'].endswith('.sdf') else os.path.join(
+        pkg, 'worlds', arg['world'] + '.sdf')
+    if not os.path.isfile(world):
+        raise RuntimeError(f"world '{arg['world']}' not found (use room, empty or a .sdf path)")
+    # The robot is spawned at the start pose of the reference (plus an optional offset)
+    xs, ys, yaws = reference_start_pose(params_file, arg['trajectory'])
+    x0, y0 = xs + float(arg['x0']), ys + float(arg['y0'])
+    yaw0 = math.atan2(math.sin(yaws + float(arg['yaw0'])), math.cos(yaws + float(arg['yaw0'])))
 
     actions = [
         AppendEnvironmentVariable('GZ_SIM_RESOURCE_PATH', os.path.join(tb3, 'models')),
@@ -133,18 +181,24 @@ def launch_setup(context):
             'auto_shutdown': arg['auto_shutdown'].lower() == 'true',
         }])
     actions.append(controller)
+    gpu_env = gpu_environment(arg['nvidia_gpu'])
     if use_gui:
         # Started without an intermediate shell so that it closes with the launch
-        actions.append(ExecuteProcess(cmd=['gz', 'sim', '-g', '-v1'], output='log'))
+        actions.append(ExecuteProcess(cmd=['gz', 'sim', '-g', '-v1'], output='log',
+                                      additional_env=gpu_env))
+        with open(params_file) as f:
+            zone = yaml.safe_load(f)['tracking_controller']['ros__parameters'].get('zone', {})
+        actions.append(camera_command(zone.get('center_x', 0.0), zone.get('center_y', 0.0), gpu_env))
     if arg['rviz'].lower() == 'true':
         actions.append(Node(package='rviz2', executable='rviz2', output='log',
                             arguments=['-d', os.path.join(pkg, 'rviz', 'tracking.rviz')],
-                            parameters=[{'use_sim_time': True}]))
+                            parameters=[{'use_sim_time': True}], additional_env=gpu_env))
     if arg['auto_shutdown'].lower() == 'true':
         actions.append(RegisterEventHandler(OnProcessExit(
             target_action=controller, on_exit=[Shutdown(reason='tracking run finished')])))
     actions.append(LogInfo(msg=(
-        f"[tb3_robust_control] controller={arg['controller']} trajectory={arg['trajectory']} "
+        f"[tb3_robust_control] world={os.path.basename(world)} controller={arg['controller']} "
+        f"trajectory={arg['trajectory']} "
         f"scenario={scenario_name} feedback={arg['feedback']} duration={arg['duration']} s")))
     return actions
 
