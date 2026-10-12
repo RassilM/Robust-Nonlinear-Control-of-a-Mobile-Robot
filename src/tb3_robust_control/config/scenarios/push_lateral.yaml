@@ -1,0 +1,14 @@
+# Repeated lateral pushes, always from the right side of the robot (robot frame):
+# a 15 N push of 1 s every 20 s, from t = 15 s.
+# With wheel_friction = 1.0 the wheels hold the robot below ~7 N: stronger pushes make it slide.
+disturbance_injector:
+  ros__parameters:
+    wind.enabled: true
+    wind.mode: gusts
+    wind.frame: robot     # force_y > 0: push towards the left of the robot
+    wind.start: 15.0      # [s] first push
+    wind.period: 20.0     # [s] time between two pushes
+    wind.duration: 1.0    # [s] length of each push
+    wind.count: 0         # number of pushes, 0 = until the end of the run
+    wind.force_x: 0.0     # [N]
+    wind.force_y: 15.0    # [N]

@@ -28,6 +28,8 @@ def main(argv=None):
     parser.add_argument('--trajectory', default='figure8')
     parser.add_argument('--duration', type=float, default=180.0)
     parser.add_argument('--feedback', default='ground_truth', choices=['ground_truth', 'odom'])
+    parser.add_argument('--launch-args', nargs='*', default=[], metavar='NAME:=VALUE',
+                        help='extra launch arguments, e.g. wheel_friction:=0.3 world:=empty')
     parser.add_argument('--out', default=os.path.expanduser(
         f"~/rnc_results/batch_{datetime.now().strftime('%Y%m%d_%H%M%S')}"))
     args = parser.parse_args(argv)
@@ -42,7 +44,8 @@ def main(argv=None):
                'gui:=false', 'rviz:=false', 'auto_shutdown:=true',
                f'controller:={controller}', f'scenario:={scenario}',
                f'trajectory:={args.trajectory}', f'duration:={args.duration}',
-               f'feedback:={args.feedback}', f'log_dir:={args.out}', f'run_name:={name}']
+               f'feedback:={args.feedback}', f'log_dir:={args.out}', f'run_name:={name}',
+               *args.launch_args]
         with open(os.path.join(args.out, name + '.log'), 'w') as log:
             subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT,
                            timeout=args.duration + 120)
@@ -66,7 +69,7 @@ def main(argv=None):
         print(f"{row['controller']:<10} {row['scenario']:<22} "
               + ' '.join(f'{row[k]:9.4f}' for k in KEYS))
     print(f'\nResults in {args.out} (compare: ros2 run tb3_robust_control plot_results '
-          f'{args.out}/*.csv)')
+          f'{args.out}/*_{args.trajectory}_*.csv)')
     return 0
 
 

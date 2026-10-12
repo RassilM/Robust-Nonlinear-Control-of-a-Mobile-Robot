@@ -16,7 +16,14 @@ Sensor side (what the controller sees): the pose comes from the true pose of the
 (`feedback: ground_truth`, like a motion capture system) or from the wheel odometry
 (`feedback: odom`, which drifts like on the real robot), plus Gaussian noise on x, y, yaw,
 v, w, a constant position bias and a yaw drift growing linearly in time.
-Physical: a horizontal force (wind gust) applied to the robot body by Gazebo.
+Physical: a horizontal force applied to the robot body by Gazebo (`wind.*` parameters):
+    mode gust      one push of `force` during `duration` from `start`
+    mode gusts     a push of `duration` every `period` seconds (`count` pushes, 0 = until the end)
+    mode constant  a steady force from `start` (for `duration`, 0 = until the end)
+    mode turbulent mean force + Gaussian fluctuations of std `std`, redrawn every `update_period`
+The force (force_x, force_y) is expressed in the world frame (`frame: world`, e.g. a wind
+from a fixed direction) or in the robot frame at the time it is applied (`frame: robot`,
+e.g. force_y > 0 = push from the right side towards the left of the robot).
 """
 
 from collections import deque
@@ -27,6 +34,7 @@ from nav_msgs.msg import Odometry
 import numpy as np
 from rcl_interfaces.msg import ParameterDescriptor
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from ros_gz_interfaces.msg import Entity, EntityWrench
 
@@ -50,9 +58,11 @@ PARAMETERS = {
     'sensor.pos_noise_std': 0.0, 'sensor.yaw_noise_std': 0.0,
     'sensor.vel_noise_std': 0.0, 'sensor.yaw_rate_noise_std': 0.0,
     'sensor.pos_bias_x': 0.0, 'sensor.pos_bias_y': 0.0, 'sensor.yaw_drift_rate': 0.0,
-    'wind.enabled': False, 'wind.start': 70.0, 'wind.duration': 3.0,
-    'wind.force_x': 0.0, 'wind.force_y': 0.0,
+    'wind.enabled': False, 'wind.mode': 'gust', 'wind.frame': 'world',
+    'wind.start': 70.0, 'wind.duration': 3.0, 'wind.force_x': 0.0, 'wind.force_y': 0.0,
+    'wind.period': 20.0, 'wind.count': 0, 'wind.std': 0.0, 'wind.update_period': 0.5,
 }
+WIND_MODES = ('gust', 'gusts', 'constant', 'turbulent')
 
 
 class DisturbanceInjectorNode(Node):
@@ -63,6 +73,21 @@ class DisturbanceInjectorNode(Node):
             self.declare_parameter(name, default, ParameterDescriptor(dynamic_typing=True))
         self.p = {name: self.get_parameter(name).value for name in PARAMETERS}
         self.rng = np.random.default_rng(self.p['seed'])
+        if self.p['wind.mode'] not in WIND_MODES:
+            raise ValueError(f'wind.mode must be one of {WIND_MODES}')
+        if self.p['wind.frame'] not in ('world', 'robot'):
+            raise ValueError("wind.frame must be 'world' or 'robot'")
+        if self.p['wind.period'] <= 0.0 or self.p['wind.update_period'] <= 0.0:
+            raise ValueError('wind.period and wind.update_period must be positive')
+        for name in ('start', 'duration', 'std'):
+            if not math.isfinite(self.p[f'wind.{name}']) or self.p[f'wind.{name}'] < 0.0:
+                raise ValueError(f'wind.{name} must be finite and non-negative')
+        for name in ('force_x', 'force_y', 'period', 'update_period'):
+            if not math.isfinite(self.p[f'wind.{name}']):
+                raise ValueError(f'wind.{name} must be finite')
+        count = self.p['wind.count']
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise ValueError('wind.count must be a non-negative integer')
 
         self.cmd_pub = self.create_publisher(TwistStamped, '/cmd_vel', 10)
         self.odom_pub = self.create_publisher(Odometry, '/odom_measured', 10)
@@ -78,6 +103,8 @@ class DisturbanceInjectorNode(Node):
         elif self.p['feedback'] == 'odom':
             self.create_subscription(Odometry, '/odom',
                                      lambda msg: self._on_pose(msg, in_world_frame=False), 10)
+            # Physical forces use the true heading even when wheel odometry drifts.
+            self.create_subscription(Odometry, '/ground_truth/odom', self._on_true_pose, 10)
         else:
             raise ValueError("feedback must be 'ground_truth' or 'odom'")
 
@@ -88,7 +115,9 @@ class DisturbanceInjectorNode(Node):
         self.delayed = (0.0, 0.0)
         self.lagged = (0.0, 0.0)
         self.last_step_time = None
-        self.wind_state = 'idle'      # idle -> active -> done
+        self.wind_force = (0.0, 0.0)  # force currently applied by Gazebo (world frame)
+        self.wind_key = None          # changes when the applied force must be recomputed
+        self.robot_yaw = self.p['spawn_yaw']  # true heading for robot-frame forces
         self.timer = self.create_timer(1.0 / self.p['rate'], self._step)
         active = [k for k, v in self.p.items()
                   if k.split('.')[0] in ('actuator', 'sensor', 'wind')
@@ -131,15 +160,18 @@ class DisturbanceInjectorNode(Node):
         t = now - self.t0
         dt = 1.0 / self.p['rate'] if self.last_step_time is None else now - self.last_step_time
         self.last_step_time = now
-        self._update_wind(t)
 
         stale = now - self.last_nominal_time > self.p['cmd_timeout']
         if stale:   # controller stopped (end of run): stop the robot, no disturbance
+            if self.wind_force != (0.0, 0.0):
+                self._clear_wind()
+            self._publish_wind()
             self.queue.clear()
             self.delayed = self.lagged = (0.0, 0.0)
             self._publish_cmd(0.0, 0.0)
             return
 
+        self._update_wind(t)
         v, w = self._actuator_disturbance(t, *self.nominal)
         self.queue.append((now, v, w))
         while self.queue and now - self.queue[0][0] >= self.p['actuator.delay']:
@@ -160,43 +192,86 @@ class DisturbanceInjectorNode(Node):
         msg.twist.linear.x, msg.twist.angular.z = float(v), float(w)
         self.cmd_pub.publish(msg)
 
-    # ------------------------------------------------------------------ wind gust
+    # ------------------------------------------------------- wind / external force
+    def _wind_segment(self, t):
+        """Return (active, key); the force is recomputed whenever the key changes."""
+        a = self.p
+        if not a['wind.enabled'] or t < a['wind.start']:
+            return False, None
+        dt0 = t - a['wind.start']
+        mode, duration = a['wind.mode'], a['wind.duration']
+        if mode == 'gust':
+            return dt0 < duration, 0
+        if mode == 'gusts':
+            k = int(dt0 // a['wind.period'])
+            active = (dt0 - k * a['wind.period'] < duration
+                      and (a['wind.count'] <= 0 or k < a['wind.count']))
+            return active, k
+        # constant / turbulent: redrawn (turbulent) or re-oriented (robot frame) periodically
+        active = duration == 0.0 or dt0 < duration
+        varying = mode == 'turbulent' or a['wind.frame'] == 'robot'
+        return active, int(dt0 // a['wind.update_period']) if varying else 0
+
     def _update_wind(self, t):
         a = self.p
-        if not a['wind.enabled']:
-            return
-        if self.wind_state == 'idle' and t >= a['wind.start']:
-            msg = EntityWrench()
-            msg.header.stamp = self.get_clock().now().to_msg()
-            msg.entity.name = a['robot_name']
-            msg.entity.type = Entity.MODEL
-            msg.wrench.force.x = float(a['wind.force_x'])
-            msg.wrench.force.y = float(a['wind.force_y'])
-            self.wrench_pub.publish(msg)
-            self.wind_state = 'active'
-            self.get_logger().info(
-                f"Wind gust ON: F=({a['wind.force_x']}, {a['wind.force_y']}) N "
-                f"for {a['wind.duration']} s")
-        elif self.wind_state == 'active' and t >= a['wind.start'] + a['wind.duration']:
-            msg = Entity()
-            msg.name = a['robot_name']
-            msg.type = Entity.MODEL
-            self.clear_pub.publish(msg)
-            self.wind_state = 'done'
-            self.get_logger().info('Wind gust OFF')
-        force = (a['wind.force_x'], a['wind.force_y']) if self.wind_state == 'active' else (0, 0)
+        active, key = self._wind_segment(t)
+        if not active:
+            if self.wind_force != (0.0, 0.0):
+                self._clear_wind()
+                self.get_logger().info('External force OFF')
+            self.wind_key = None
+        elif key != self.wind_key:
+            self.wind_key = key
+            fx, fy = float(a['wind.force_x']), float(a['wind.force_y'])
+            if a['wind.mode'] == 'turbulent':
+                fx += self._noise(a['wind.std'])
+                fy += self._noise(a['wind.std'])
+            if a['wind.frame'] == 'robot':
+                c, s = math.cos(self.robot_yaw), math.sin(self.robot_yaw)
+                fx, fy = c * fx - s * fy, s * fx + c * fy
+            # Gazebo adds up persistent wrenches: send the difference with the current force
+            was_off = self.wind_force == (0.0, 0.0)
+            self._send_wrench(fx - self.wind_force[0], fy - self.wind_force[1])
+            self.wind_force = (fx, fy)
+            if was_off:
+                self.get_logger().info(
+                    f"External force ON ({a['wind.mode']}): F=({fx:.1f}, {fy:.1f}) N in the world frame")
+        self._publish_wind()
+
+    def _send_wrench(self, fx, fy):
+        msg = EntityWrench()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.entity.name = self.p['robot_name']
+        msg.entity.type = Entity.MODEL
+        msg.wrench.force.x, msg.wrench.force.y = float(fx), float(fy)
+        self.wrench_pub.publish(msg)
+
+    def _clear_wind(self):
+        """Remove every persistent force applied to the robot."""
+        msg = Entity()
+        msg.name = self.p['robot_name']
+        msg.type = Entity.MODEL
+        self.clear_pub.publish(msg)
+        self.wind_force = (0.0, 0.0)
+        self.wind_key = None
+
+    def _publish_wind(self):
         out = WrenchStamped()
         out.header.stamp = self.get_clock().now().to_msg()
         out.header.frame_id = 'world'
-        out.wrench.force.x, out.wrench.force.y = float(force[0]), float(force[1])
+        out.wrench.force.x, out.wrench.force.y = self.wind_force
         self.wind_pub.publish(out)
 
     # ----------------------------------------------------------------- sensor side
+    def _on_true_pose(self, msg: Odometry):
+        self.robot_yaw = yaw_from_quaternion(msg.pose.pose.orientation)
+
     def _on_pose(self, msg: Odometry, in_world_frame: bool):
         """Express the pose in the world frame and add measurement errors.
 
         The wheel odometry starts at the spawn pose; the ground truth is already in the
-        world frame. Velocities are in the robot body frame in both cases."""
+        world frame. Velocities are in the robot body frame in both cases.
+        """
         a = self.p
         t = 0.0 if self.t0 is None else self._now() - self.t0
         x0, y0, yaw0 = (0.0, 0.0, 0.0) if in_world_frame else (
@@ -206,6 +281,8 @@ class DisturbanceInjectorNode(Node):
         x = x0 + c * px - s * py + a['sensor.pos_bias_x']
         y = y0 + s * px + c * py + a['sensor.pos_bias_y']
         yaw = yaw0 + yaw_from_quaternion(msg.pose.pose.orientation)
+        if in_world_frame:
+            self._on_true_pose(msg)
         yaw += a['sensor.yaw_drift_rate'] * t
         v, w = msg.twist.twist.linear.x, msg.twist.twist.angular.z
         if self.t0 is not None:   # noise only once the run has started
@@ -232,9 +309,19 @@ def main(args=None):
     node = DisturbanceInjectorNode()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except RuntimeError:
+        # A queued subscription can be taken while the signal handler shuts down
+        # the ROS context. Preserve runtime failures while the context is active.
+        if rclpy.ok():
+            raise
     finally:
+        if node.wind_force != (0.0, 0.0):
+            try:
+                node._clear_wind()
+            except Exception:   # context already shut down
+                pass
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

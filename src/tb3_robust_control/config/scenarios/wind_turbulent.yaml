@@ -1,0 +1,16 @@
+# Gusty wind (world frame): mean force of 2 N towards +y with random gusts
+# (Gaussian, std 1.5 N on each axis) redrawn every 0.5 s, from t = 10 s.
+# Like wind_constant, use it on a slippery floor:
+#   ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_turbulent wheel_friction:=0.3
+disturbance_injector:
+  ros__parameters:
+    seed: 7
+    wind.enabled: true
+    wind.mode: turbulent
+    wind.frame: world
+    wind.start: 10.0          # [s]
+    wind.duration: 0.0        # [s] 0 = until the end of the run
+    wind.force_x: 0.0         # [N] mean force
+    wind.force_y: 2.0         # [N]
+    wind.std: 1.5             # [N] standard deviation of the gusts
+    wind.update_period: 0.5   # [s] a new gust value every 0.5 s

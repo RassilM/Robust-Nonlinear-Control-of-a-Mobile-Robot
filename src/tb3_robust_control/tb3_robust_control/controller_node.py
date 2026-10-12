@@ -18,13 +18,17 @@ from datetime import datetime
 import json
 import math
 import os
+import subprocess
+import sys
 
-from geometry_msgs.msg import Point, PoseStamped, TwistStamped, Vector3Stamped, WrenchStamped
+from geometry_msgs.msg import (
+    Point, PoseStamped, TransformStamped, TwistStamped, Vector3Stamped, WrenchStamped)
 from nav_msgs.msg import Odometry, Path
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from tf2_ros import TransformBroadcaster
 from visualization_msgs.msg import Marker
 
 from .controllers import (make_controller, RobotState, saturate_box, saturate_diamond,
@@ -66,6 +70,7 @@ class TrackingControllerNode(Node):
         self.box_w_max = p('box_w_max', 2.84)
         self.frame_id = p('frame_id', 'world')
         self.auto_shutdown = p('auto_shutdown', False)
+        self.plot_results = p('plot_results', False)
         log_dir = os.path.expanduser(p('log_dir', '~/rnc_results'))
         run_name = p('run_name', '') or '_'.join([
             datetime.now().strftime('%Y%m%d_%H%M%S'), self.controller_name,
@@ -89,6 +94,7 @@ class TrackingControllerNode(Node):
         self.true_path_pub = self.create_publisher(Path, '/tracking/true_path', 10)
         self.meas_path_pub = self.create_publisher(Path, '/tracking/measured_path', 10)
         self.error_pub = self.create_publisher(Vector3Stamped, '/tracking/error', 10)
+        self.robot_tf = TransformBroadcaster(self)
 
         self.create_subscription(Odometry, p('odom_topic', '/odom_measured'), self._on_odom, 10)
         self.create_subscription(Odometry, p('ground_truth_topic', '/ground_truth/odom'),
@@ -156,6 +162,18 @@ class TrackingControllerNode(Node):
 
     def _on_ground_truth(self, msg):
         self.truth = odom_to_state(msg)
+        # Draw the physical robot on the true path, independently of sensor noise
+        # and wheel-odometry drift. robot_state_publisher supplies the body links.
+        transform = TransformStamped()
+        transform.header.stamp = msg.header.stamp
+        transform.header.frame_id = self.frame_id
+        transform.child_frame_id = 'base_footprint'
+        pose = msg.pose.pose
+        transform.transform.translation.x = pose.position.x
+        transform.transform.translation.y = pose.position.y
+        transform.transform.translation.z = pose.position.z
+        transform.transform.rotation = pose.orientation
+        self.robot_tf.sendTransform(transform)
 
     def _on_applied_cmd(self, msg):
         self.applied = (msg.twist.linear.x, msg.twist.angular.z)
@@ -258,6 +276,19 @@ class TrackingControllerNode(Node):
         self.get_logger().info(f'Run {status}. {format_metrics(metrics)}')
         self.get_logger().info(f'Saved {self.log_path}.csv / .json '
                                f'(plot: ros2 run tb3_robust_control plot_results {self.log_path}.csv)')
+        if self.plot_results:
+            # A separate window remains available when the simulation shuts down.
+            # Redirect its pipes so launch does not wait for the plot window to close.
+            try:
+                with open(self.log_path + '.plot.log', 'w') as log:
+                    subprocess.Popen(
+                        [sys.executable, '-m', 'tb3_robust_control.plot_results',
+                         self.log_path + '.csv', '--save', self.log_path + '.png'],
+                        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                        start_new_session=True)
+                self.get_logger().info(f'Result curves opening; PNG: {self.log_path}.png')
+            except OSError as exc:
+                self.get_logger().error(f'Could not open result curves: {exc}')
 
 
 def main(args=None):
@@ -267,6 +298,11 @@ def main(args=None):
         while rclpy.ok() and not (node.done and node.auto_shutdown):
             rclpy.spin_once(node, timeout_sec=0.1)
     except (KeyboardInterrupt, ExternalShutdownException):
+        if not node.done:
+            node._finish(interrupted=True)
+    except RuntimeError:
+        if rclpy.ok():
+            raise
         if not node.done:
             node._finish(interrupted=True)
     finally:

@@ -1,0 +1,13 @@
+# Steady side wind from the south (world frame), from t = 10 s until the end of the run.
+# A 3 N force only acts if the wheels slip: run it on a slippery floor, e.g.
+#   ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_constant wheel_friction:=0.3
+# (with wheel_friction = 1.0 the wheels hold the robot below ~7 N).
+disturbance_injector:
+  ros__parameters:
+    wind.enabled: true
+    wind.mode: constant
+    wind.frame: world
+    wind.start: 10.0      # [s]
+    wind.duration: 0.0    # [s] 0 = until the end of the run
+    wind.force_x: 0.0     # [N]
+    wind.force_y: 3.0     # [N]

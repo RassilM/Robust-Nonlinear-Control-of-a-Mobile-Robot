@@ -64,6 +64,12 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /robot_description
       Enabled: true
+      Links:
+        All Links Enabled: true
+        Expand Joint Details: false
+        Expand Link Details: false
+        Expand Tree: false
+        Link Tree Style: Links in Alphabetic Order
       Name: TurtleBot3
       TF Prefix: ""
       Update Interval: 0
@@ -200,22 +206,37 @@ Visualization Manager:
   Value: true
   Views:
     Current:
-      Angle: 0
-      Class: rviz_default_plugins/TopDownOrtho
+      Class: rviz_default_plugins/Orbit
+      Distance: 3.8
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.06
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Invert Z Axis: false
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0.05
+      Focal Shape Fixed Size: false
+      Focal Shape Size: 0.05
       Name: Current View
       Near Clip Distance: 0.01
-      Scale: 300
+      Pitch: 1.0
       Target Frame: <Fixed Frame>
-      Value: TopDownOrtho (rviz_default_plugins)
-      X: 0
-      Y: 0
-    Saved: ~
+      Value: Orbit (rviz_default_plugins)
+      Yaw: 4.71
+    Saved:
+      - Angle: 0
+        Class: rviz_default_plugins/TopDownOrtho
+        Invert Z Axis: false
+        Name: Top view
+        Near Clip Distance: 0.01
+        Scale: 300
+        Target Frame: <Fixed Frame>
+        Value: TopDownOrtho (rviz_default_plugins)
+        X: 0
+        Y: 0
 Window Geometry:
   Displays:
     collapsed: false

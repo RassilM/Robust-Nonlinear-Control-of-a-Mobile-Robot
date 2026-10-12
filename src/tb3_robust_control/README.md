@@ -35,7 +35,7 @@ source install/setup.bash
 ros2 launch tb3_robust_control simulation.launch.py
 ```
 
-This opens Gazebo (furnished bedroom, camera placed above the robot area) and RViz (top view), and the robot
+This opens Gazebo (furnished bedroom, camera placed above the robot area) and RViz (angled view), and the robot
 tracks a figure-eight with the controller of Rehman et al. (2025) for 180 s. In RViz:
 **yellow** = 2 m × 2 m robot area, **green** = reference path, **blue** = true path, **orange** = measured path
 (what the controller sees), green arrow = current reference pose.
@@ -43,8 +43,16 @@ tracks a figure-eight with the controller of Rehman et al. (2025) for 180 s. In 
 At the end, the metrics are printed and the run is saved in `~/rnc_results/` (CSV + JSON):
 
 ```bash
-ros2 run tb3_robust_control plot_results ~/rnc_results/<run>.csv
+ros2 run tb3_robust_control plot_results --latest
 ```
+
+Add `plot:=true` to the launch to open the curves automatically when tracking finishes and save a PNG
+beside the CSV. The plot window remains available with `auto_shutdown:=true`.
+The report contains reference/true/measured XY paths, x/y/heading errors, position-error norm,
+separate linear/angular command plots (reference, nominal, applied), commanded world-frame Fx/Fy,
+and the metrics. Applied velocities are commands sent to Gazebo, not measured body velocities.
+Use `--save report.png --no-show` to export without a window, or pass CSV files to compare runs.
+`--latest` recursively searches `~/rnc_results/`, ignores summary tables, and accepts `--log-dir`.
 
 ### Launch arguments
 
@@ -60,6 +68,7 @@ ros2 run tb3_robust_control plot_results ~/rnc_results/<run>.csv
 | `wheel_friction` | `1.0` | wheel/floor friction coefficient (lower = more slip) |
 | `saturation` | `diamond` | `diamond` (wheel-speed limits), `box` (independent v / ω, as in the paper), `none` |
 | `gui`, `rviz` | `true` | start the Gazebo GUI / RViz |
+| `plot` | `false` | open curves after tracking and save a PNG beside the CSV |
 | `nvidia_gpu` | `auto` | render the GUIs on the NVIDIA GPU of hybrid laptops (`auto` if `nvidia-smi` exists, `true`, `false`) |
 | `auto_shutdown` | `false` | stop everything at the end of the run |
 | `log_dir`, `run_name` | `~/rnc_results`, auto | where and under which name the run is saved |
@@ -102,10 +111,16 @@ times are counted from the start of the tracking run.
 | `actuator_disturbance` | sine disturbances on v and ω, step on ω at t = 60 s, 50 ms delay, 0.15 s actuator lag |
 | `sensor_noise` | Gaussian noise on x, y (5 mm), yaw (0.01 rad), v and ω |
 | `wind_gust` | 20 N lateral force on the robot for 2 s at t = 70 s (like the blower of the paper) |
+| `push_lateral` | 15 N push towards the robot's left for 1 s every 20 s, starting at t = 15 s |
+| `wind_constant` | steady 3 N force towards world +y from t = 10 s; use `wheel_friction:=0.3` |
+| `wind_turbulent` | mean 2 N force towards world +y plus Gaussian fluctuations (1.5 N per axis, every 0.5 s); use `wheel_friction:=0.3` |
 | `combined` | all of the above, moderate levels |
 
 ```bash
 ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_gust
+ros2 launch tb3_robust_control simulation.launch.py scenario:=push_lateral duration:=75.0
+ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_constant wheel_friction:=0.3
+ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_turbulent wheel_friction:=0.3
 ```
 
 **Your own scenario**: copy a file of `config/scenarios/`, keep only the lines you need, and pass its path:
@@ -124,11 +139,21 @@ ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_gust
 | `sensor.vel_noise_std`, `sensor.yaw_rate_noise_std` | m/s, rad/s | Gaussian noise on the measured velocities |
 | `sensor.pos_bias_x`, `sensor.pos_bias_y` | m | constant position bias |
 | `sensor.yaw_drift_rate` | rad/s | heading drift growing linearly in time |
-| `wind.enabled`, `wind.start`, `wind.duration`, `wind.force_x`, `wind.force_y` | –, s, s, N, N | external force (world frame) applied by Gazebo |
+| `wind.enabled`, `wind.start`, `wind.duration`, `wind.force_x`, `wind.force_y` | –, s, s, N, N | external force applied by Gazebo; duration 0 means until the end for constant/turbulent modes |
+| `wind.mode` | – | `gust` (default), `gusts`, `constant`, or `turbulent` |
+| `wind.frame` | – | `world` (default) or `robot` (x forward, y left), using the true heading even with `feedback:=odom` |
+| `wind.period`, `wind.count` | s, – | interval and number of repeated pushes (`gusts`); count 0 means unlimited |
+| `wind.std`, `wind.update_period` | N, s | Gaussian standard deviation per axis and update interval for turbulent wind |
 | `seed` | – | random seed (reproducible noise) |
 
 Other physical effects are launch arguments: `wheel_friction` (slip), `feedback:=odom` (odometry drift),
 `x0/y0/yaw0` (initial error).
+
+Wind is modelled as a prescribed horizontal force in newtons. For robot-frame gusts, the direction is fixed
+at the beginning of each push; continuous forces are reoriented every `wind.update_period`. The commanded
+world-frame force is published on `/disturbance/wind`, and cleared when commands time out. Combine wind and
+sensor/actuator disturbances in one YAML file; see the French examples in [`guide.md`](../../guide.md#44-tester-le-vent-et-les-forces-externes).
+New scenario files require a rebuild with `colcon build --packages-select tb3_robust_control --symlink-install`.
 
 > **Physics notes.** With `wheel_friction:=1.0`, the wheels hold the robot against forces below ~7 N
 > (only ~60 % of the weight is on the wheels, the caster is modelled as a frictionless ball); larger forces
@@ -144,7 +169,16 @@ ros2 run tb3_robust_control run_experiments \
 ```
 
 Runs every pair without GUI (real time: ~3 min per 180 s run), prints a metrics table and saves
-`summary.csv`. Compare the runs with `plot_results <dir>/*.csv`.
+`summary.csv`. Compare figure-eight runs with `plot_results <dir>/*_figure8_*.csv`
+(the summary table is not a trajectory log).
+
+Compare constant and turbulent wind against a nominal run on the same slippery floor:
+
+```bash
+ros2 run tb3_robust_control run_experiments \
+    --controllers inh_smc fbsmc kanayama --scenarios nominal wind_constant wind_turbulent \
+    --duration 75 --launch-args wheel_friction:=0.3
+```
 
 ## Metrics
 
@@ -183,19 +217,24 @@ cd src/tb3_robust_control && python3 -m pytest test/
 
 Closed-loop tests of the three controllers on a unicycle model (no ROS needed): nominal tracking, convergence
 from an initial offset, robustness to bounded disturbances, reference derivatives and wheel limits.
+With ROS sourced, the force tests also check timing, frame rotation, turbulent updates, persistent-force
+increments and cleanup on command timeout. They are skipped when ROS is unavailable.
 
 ## Troubleshooting
 
-- **The robot does not move / topics are mixed up**: a Gazebo server from an earlier run may still be alive.
-  Check with `pgrep -a gz` and stop it with `pkill -f "gz sim"`.
+- **A simulation is already running**: stop the previous launch with Ctrl+C and wait for it to exit.
+  Launches create separate Gazebo partitions and hold a lock per ROS domain, preventing competing controllers.
+  Older launches created before this protection may still need to be stopped in their original terminal.
+- **The robot body is missing or detached from the true path in RViz**: use the supplied RViz configuration,
+  with `TurtleBot3` enabled and `Fixed Frame: world`. The body transform uses the true Gazebo pose;
+  the wheel-odometry transform is not bridged. The angled view shows the chassis; `Top view` is saved in Views.
 - **`world 'room' not found`** or **`can't copy ... doesn't exist`** at build time: the package was built before a
   file was added or renamed and `--symlink-install` kept stale links. Rebuild it cleanly:
   `rm -rf build/tb3_robust_control install/tb3_robust_control && colcon build --packages-select tb3_robust_control --symlink-install`.
 - **`turtlebot3_gazebo` not found**: install it (`sudo apt install ros-jazzy-turtlebot3-gazebo`) and source
   `/opt/ros/jazzy/setup.bash`.
 - **Low memory**: run without the Gazebo GUI (`gui:=false`), RViz is enough to follow the robot.
-- **`gz topic` does not see the simulation topics**: the launch file sets `GZ_IP=127.0.0.1` (Gazebo transport on
-  the loopback interface, so that a Wi-Fi drop does not freeze the simulation). Use the same setting in your
-  terminal: `GZ_IP=127.0.0.1 gz topic -l`.
+- **`gz topic` does not see the simulation topics**: set `GZ_IP=127.0.0.1` and use the `GZ_PARTITION` printed
+  by the launch in your terminal before running `gz topic -l`.
 - **Flatness-based controllers spin after a strong push**: when the robot is pushed ahead of the reference, the
   controller asks for v ≈ 0, where N⁻¹ is singular (limitation of the method, see `documentation/05_simulation.md`).

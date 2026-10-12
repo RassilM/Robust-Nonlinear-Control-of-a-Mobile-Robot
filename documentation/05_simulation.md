@@ -22,7 +22,7 @@
 | `controller_node` | Génère la référence, calcule la commande (30 Hz), applique la saturation « losange », publie les chemins pour RViz, enregistre un CSV et calcule les métriques à la fin |
 | `disturbance_node` | **Point unique d'injection des perturbations**, entre le contrôleur et le robot (commande) et entre le robot et le contrôleur (mesure), plus les forces externes dans Gazebo |
 | `gzserver` + bridge | Monde `rnc_world`, robot Burger modifié au spawn (frottement des roues, roulette sans frottement, odométrie « vérité terrain ») |
-| RViz | Vue de dessus : référence (vert), trajectoire vraie (bleu), trajectoire mesurée (orange) |
+| RViz | Vue inclinée du châssis (vue de dessus enregistrée) : référence (vert), trajectoire vraie (bleu), trajectoire mesurée (orange) |
 
 **Pourquoi un nœud d'injection séparé ?** Le contrôleur ne sait pas qu'il est perturbé : il voit seulement une mesure
 et envoie une commande, comme sur le robot réel. Le même contrôleur sera donc utilisé tel quel sur le TurtleBot3 réel.
@@ -150,6 +150,9 @@ ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_gust
 | `actuator_disturbance` | sinus sur $`v`$ (0,02 m/s) et $`\omega`$ (0,2 rad/s), échelon de 0,3 rad/s sur $`\omega`$ à 60–70 s, retard de 50 ms, retard du 1er ordre de 0,15 s | P2, P3, P4 |
 | `sensor_noise` | bruit gaussien : 5 mm sur x, y ; 0,01 rad sur le cap ; 5 mm/s sur $`v`$ ; 0,02 rad/s sur $`\omega`$ | P6 |
 | `wind_gust` | force latérale de 20 N pendant 2 s à $`t = 70`$ s (comme le souffleur de l'article) | perturbation externe |
+| `push_lateral` | poussée de 15 N vers la gauche du robot pendant 1 s toutes les 20 s, à partir de 15 s | perturbation externe répétée |
+| `wind_constant` | force constante de 3 N vers +y du monde dès 10 s, avec `wheel_friction:=0.3` | perturbation externe continue |
+| `wind_turbulent` | moyenne de 2 N vers +y, bruit gaussien de 1,5 N par axe, renouvelé toutes les 0,5 s, avec `wheel_friction:=0.3` | perturbation externe variable |
 | `combined` | tout à la fois, à des niveaux modérés | P8 |
 
 ### 5.2 Écrire son propre scénario (YAML)
@@ -186,11 +189,28 @@ ros2 launch tb3_robust_control simulation.launch.py scenario:=/chemin/vers/mon_t
 | | `sensor.pos_bias_x/y` | biais de position |
 | | `sensor.yaw_drift_rate` | dérive du cap (gyroscope) |
 | **Physique** (appliqué par Gazebo) | `wind.enabled`, `wind.start`, `wind.duration`, `wind.force_x/y` | rafale, poussée, choc |
+| | `wind.mode` | `gust` (défaut), `gusts`, `constant`, `turbulent` |
+| | `wind.frame` | `world` (défaut) ou `robot` (x avant, y gauche), selon le cap vrai |
+| | `wind.period`, `wind.count` | période et nombre des poussées répétées ; nombre 0 = illimité |
+| | `wind.std`, `wind.update_period` | écart-type gaussien sur chaque axe et intervalle de renouvellement du vent turbulent |
 | | `seed` | graine aléatoire : rend le bruit reproductible |
 
 Les perturbations « actionneur » sont **adaptées** (*matched*) : elles entrent par $`v`$ et $`\omega`$, et une SMC peut les
 rejeter. La force latérale est **non adaptée** : le robot ne peut pas l'annuler directement (non-holonomie), on vise
 seulement une erreur bornée qui se résorbe (voir `02_modelisation_turtlebot3.md` § 5).
+
+Pour les modes `constant` et `turbulent`, `wind.duration: 0.0` maintient la force jusqu'à la fin de l'essai.
+Une force dans le repère du robot est convertie vers le monde au début de chaque poussée (`gust` / `gusts`),
+ou toutes les `wind.update_period` secondes pour les modes continus. Le cap utilisé vient de la pose vraie
+de Gazebo, y compris avec `feedback:=odom`, pour ne pas faire dépendre une perturbation physique de la dérive
+du capteur. `/disturbance/wind` publie la force commandée dans le repère du monde.
+
+Le modèle prescrit une force en N, sans calcul aérodynamique. Gazebo
+[additionne les forces persistantes](https://github.com/gazebosim/gz-sim/blob/gz-sim8/src/systems/apply_link_wrench/ApplyLinkWrench.cc) :
+l'injecteur transmet la différence entre la nouvelle force et la précédente pour obtenir la force souhaitée.
+Il efface les forces persistantes à la fin de leur fenêtre ou lorsque les commandes cessent d'arriver.
+Les paramètres de vent, de capteur et d'actionneur peuvent être réunis dans un même YAML ; commandes et exemple
+complet dans [`guide.md` § 4.4](../guide.md#44-tester-le-vent-et-les-forces-externes).
 
 ### 5.3 Arguments de lancement (effets physiques et conditions initiales)
 
@@ -209,11 +229,27 @@ seulement une erreur bornée qui se résorbe (voir `02_modelisation_turtlebot3.m
    ```bash
    ros2 run tb3_robust_control run_experiments --controllers inh_smc fbsmc kanayama \
        --scenarios nominal model_mismatch actuator_disturbance sensor_noise wind_gust combined
-   ros2 run tb3_robust_control plot_results ~/rnc_results/batch_<date>/*.csv
+   ros2 run tb3_robust_control plot_results ~/rnc_results/batch_<date>/*_figure8_*.csv
    ```
 4. Comparer l'**indice de dégradation** $`\text{RMSE}_{P_i} / \text{RMSE}_{P_0}`$ (voir `04_plan_de_travail.md` § 4).
 
+Pour le vent sur sol glissant, conserver le même frottement pour le témoin et les essais perturbés :
+
+```bash
+ros2 run tb3_robust_control run_experiments --controllers inh_smc fbsmc kanayama \
+    --scenarios nominal wind_constant wind_turbulent --duration 75 \
+    --launch-args wheel_friction:=0.3
+```
+
 ## 6. Phénomènes physiques observés en simulation
+
+Pour analyser un essai après le suivi, ajouter `plot:=true` au lancement ou exécuter
+`ros2 run tb3_robust_control plot_results --latest` depuis un terminal sourcé. La figure contient la trajectoire
+vraie et mesurée face à la référence, les erreurs x/y/cap, la norme de l'erreur de position, les commandes de
+vitesse linéaire et angulaire (référence, nominale, appliquée), les forces Fx/Fy et les métriques.
+La commande « appliquée » est celle transmise à Gazebo ; elle ne mesure pas la vitesse physique du robot.
+Les forces affichées sont celles commandées par l'injecteur. Les erreurs et métriques utilisent la pose vraie.
+La sauvegarde PNG est automatique avec `plot:=true` ; `--save rapport.pdf --no-show` permet un export manuel.
 
 | Observation | Explication | Conséquence |
 |---|---|---|
@@ -223,6 +259,8 @@ seulement une erreur bornée qui se résorbe (voir `02_modelisation_turtlebot3.m
 | Selon l'endroit où la poussée de 20 N frappe le huit, l'écart va de 15 cm à près de 50 cm, et le robot peut tourner sur lui-même quelques secondes | Le robot, poussé **en avant** de la référence, doit ralentir : la loi plate commande $`v \approx 0`$, et $`\omega = (\dots)/v`$ explose jusqu'à la saturation (±2,6 rad/s). C'est la **singularité $`v = 0`$ de $`N^{-1}`$**, signalée mais non traitée dans l'article | Limite réelle de la méthode, pas un défaut d'implémentation. Pistes : basculer vers une loi cinématique (Kanayama) quand $`\lvert v\rvert`$ est petit, interdire $`v < v_{\min}`$, ou contraindre $`\omega`$ |
 | À l'arrêt de la simulation, des processus `gz sim` (serveur ou fenêtre) pouvaient survivre | L'enveloppe Ruby de `gz`, lancée via un shell, ne reçoit pas le signal d'arrêt | Le serveur est lancé par `gzserver` (nœud ROS) et la fenêtre sans shell intermédiaire : tout s'arrête proprement |
 | Une coupure du Wi-Fi a figé la simulation une dizaine de secondes (`Network is unreachable`) | La découverte multicast de Gazebo dépend de l'interface réseau | Le lancement force `GZ_IP=127.0.0.1` (boucle locale) |
+| Le robot démarrait à plusieurs mètres de la zone pendant l'essai utilisateur | Un ancien serveur Gazebo et l'injecteur de Claude tournaient encore : les requêtes de création et les échanges Gazebo partageaient la même partition | Chaque nouveau lancement choisit une partition Gazebo unique (sauf `GZ_PARTITION` explicite) ; un verrou empêche deux lancements sur le même domaine ROS |
+| Le corps RViz pouvait s'écarter de la trajectoire vraie sous glissement | Le modèle suivait la TF issue de l'odométrie des roues | `controller_node` publie `world → base_footprint` depuis la pose vraie ; la TF DiffDrive n'est plus pontée, les liens du corps restent fournis par `robot_state_publisher` |
 
 ## 7. Résultats de validation (première campagne)
 
@@ -260,3 +298,37 @@ l'article pour l'INH-SMC), saturation « losange », 2026-10-06. Métriques calc
 - **Singularité $`v = 0`$** : la traiter, par exemple avec une commande hybride qui bascule vers une loi cinématique quand $`\lvert v\rvert`$ est petit.
 - **Campagne complète** : 3 lois × 6 scénarios, 180 s, plusieurs graines aléatoires, puis indice de dégradation (§ 5.4).
 - **Robot réel** : identifier le TurtleBot3 (constantes de temps, retard) et recaler les scénarios avant les essais.
+
+## 8. Validation du vent dans la chambre (2026-10-12)
+
+Conditions : monde `room`, huit de 1,6 × 1,2 m, 75 s par essai, contrôleur `inh_smc`, gains par défaut,
+`feedback:=ground_truth`, saturation `diamond`, sans bruit de capteur ni perturbation d'actionneur.
+Les modes continus démarrent à 10 s ; le vent turbulent utilise `seed: 7`.
+
+| Frottement des roues | Scénario | RMSE [mm] | Erreur max [mm] |
+|---|---|---|---|
+| 1,0 | `nominal` | 1,4 | 12,5 |
+| 1,0 | `push_lateral` (15 N, 1 s à 15, 35 et 55 s) | 4,4 | 21,6 |
+| 1,0 | `wind_constant` (3 N) | 1,8 | 13,5 |
+| 0,3 | `nominal` | 8,7 | 31,8 |
+| 0,3 | `wind_constant` (3 N) | 2,8 | 14,6 |
+| 0,3 | `wind_turbulent` (moyenne 2 N, écart-type 1,5 N par axe) | 75,3 | 252,3 |
+
+Les CSV confirment les trois fenêtres des poussées répétées, ainsi que l'application des forces continues de
+10 s à la fin du suivi. Les positions du centre du robot restent dans la zone de 2 × 2 m pour les six essais
+(au maximum 0,814 m en valeur absolue sur x et 0,635 m sur y).
+Le vent turbulent donne ici une perturbation visible, tandis que la force constante de 3 N a peu d'effet sur le
+suivi. La RMSE du vent constant sur sol glissant est inférieure à celle du témoin dans cette réalisation ;
+ces essais uniques ne permettent pas de conclure à une amélioration systématique par le vent.
+
+Les CSV, JSON, journaux, paramètres et graphiques comparatifs sont conservés dans
+`~/rnc_results/wind_validation_20261012/`, avec un sous-dossier `mu1` et un sous-dossier `mu03`.
+Pour relancer les deux séries :
+
+```bash
+ros2 run tb3_robust_control run_experiments --controllers inh_smc \
+    --scenarios nominal push_lateral wind_constant --duration 75
+ros2 run tb3_robust_control run_experiments --controllers inh_smc \
+    --scenarios nominal wind_constant wind_turbulent --duration 75 \
+    --launch-args wheel_friction:=0.3
+```

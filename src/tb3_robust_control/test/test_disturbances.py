@@ -1,0 +1,181 @@
+"""Check force scheduling and ROS messages without a running ROS graph or Gazebo."""
+
+from collections import deque
+from importlib import import_module
+import math
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+pytest.importorskip('rclpy')
+pytest.importorskip('ros_gz_interfaces.msg')
+
+Time = pytest.importorskip('builtin_interfaces.msg').Time
+Odometry = pytest.importorskip('nav_msgs.msg').Odometry
+disturbance_module = import_module('tb3_robust_control.disturbance_node')
+controller_module = import_module('tb3_robust_control.controller_node')
+DisturbanceInjectorNode = disturbance_module.DisturbanceInjectorNode
+PARAMETERS = disturbance_module.PARAMETERS
+
+
+class Publisher:
+    def __init__(self):
+        self.messages = []
+
+    def publish(self, msg):
+        self.messages.append(msg)
+
+
+class InjectorHarness(DisturbanceInjectorNode):
+    """Exercise the real callbacks with an explicit clock and captured publishers."""
+
+    def __init__(self, **params):
+        self.p = {**PARAMETERS, 'wind.enabled': True, 'wind.start': 10.0, **params}
+        self.rng = np.random.default_rng(self.p['seed'])
+        self.wind_force = (0.0, 0.0)
+        self.wind_key = None
+        self.robot_yaw = 0.0
+        self.t0 = 0.0
+        self.time = 0.0
+        self.last_nominal_time = 0.0
+        self.last_step_time = None
+        self.nominal = (0.1, 0.0)
+        self.queue = deque()
+        self.delayed = self.lagged = (0.0, 0.0)
+        for name in ('wrench_pub', 'clear_pub', 'wind_pub', 'cmd_pub', 'odom_pub'):
+            setattr(self, name, Publisher())
+
+    def _now(self):
+        return self.time
+
+    def get_clock(self):
+        return SimpleNamespace(now=lambda: SimpleNamespace(to_msg=Time))
+
+    def get_logger(self):
+        return SimpleNamespace(info=lambda text: None)
+
+
+@pytest.mark.parametrize('mode', ['gust', 'gusts', 'constant', 'turbulent'])
+def test_no_force_before_start_or_when_disabled(mode):
+    node = InjectorHarness(**{'wind.mode': mode})
+    assert not node._wind_segment(9.99)[0]
+    node.p['wind.enabled'] = False
+    assert not node._wind_segment(20.0)[0]
+
+
+def test_gust_boundaries():
+    node = InjectorHarness(**{'wind.duration': 2.0})
+    assert node._wind_segment(10.0)[0]
+    assert node._wind_segment(11.99)[0]
+    assert not node._wind_segment(12.0)[0]
+
+
+def test_repeated_pushes_stop_after_requested_count():
+    node = InjectorHarness(**{
+        'wind.mode': 'gusts', 'wind.period': 5.0, 'wind.duration': 1.0, 'wind.count': 2})
+    assert node._wind_segment(10.0) == (True, 0)
+    assert not node._wind_segment(11.0)[0]
+    assert node._wind_segment(15.0) == (True, 1)
+    assert not node._wind_segment(20.0)[0]
+    node.p['wind.count'] = 0
+    assert node._wind_segment(100.0) == (True, 18)
+
+
+@pytest.mark.parametrize('mode', ['constant', 'turbulent'])
+def test_continuous_force_duration_zero_and_finite(mode):
+    node = InjectorHarness(**{'wind.mode': mode, 'wind.duration': 0.0})
+    assert node._wind_segment(1000.0)[0]
+    node.p['wind.duration'] = 4.0
+    assert node._wind_segment(13.99)[0]
+    assert not node._wind_segment(14.0)[0]
+
+
+def test_constant_force_sent_once_and_cleared_at_end():
+    node = InjectorHarness(**{'wind.mode': 'constant', 'wind.force_y': 3.0})
+    node._update_wind(10.0)
+    node._update_wind(11.0)
+    assert len(node.wrench_pub.messages) == 1
+    assert node.wind_pub.messages[-1].wrench.force.y == 3.0
+    node._update_wind(13.0)
+    assert len(node.clear_pub.messages) == 1
+    assert node.wind_force == (0.0, 0.0)
+
+
+def test_robot_force_rotation_and_delta_do_not_accumulate():
+    node = InjectorHarness(**{
+        'wind.mode': 'constant', 'wind.frame': 'robot', 'wind.duration': 0.0, 'wind.force_y': 15.0})
+    node._update_wind(10.0)
+    node.robot_yaw = math.pi / 2
+    node._update_wind(10.5)
+    # Gazebo sums persistent messages; their total must equal the desired force.
+    messages = node.wrench_pub.messages
+    assert sum(m.wrench.force.x for m in messages) == pytest.approx(-15.0)
+    assert sum(m.wrench.force.y for m in messages) == pytest.approx(0.0, abs=1e-12)
+    assert node.wind_force == pytest.approx((-15.0, 0.0), abs=1e-12)
+
+
+def test_turbulence_held_until_next_interval_and_reproducible():
+    params = {'wind.mode': 'turbulent', 'wind.duration': 0.0, 'wind.std': 1.5,
+              'wind.force_y': 2.0, 'wind.update_period': 0.5}
+    a, b = InjectorHarness(**params), InjectorHarness(**params)
+    for t in (10.0, 10.2, 10.5, 11.0):
+        a._update_wind(t)
+        b._update_wind(t)
+        assert a.wind_force == b.wind_force
+    assert len(a.wrench_pub.messages) == 3
+    assert sum(m.wrench.force.x for m in a.wrench_pub.messages) == pytest.approx(a.wind_force[0])
+    assert sum(m.wrench.force.y for m in a.wrench_pub.messages) == pytest.approx(a.wind_force[1])
+
+
+def test_command_timeout_clears_force_and_resumption_reapplies_it():
+    node = InjectorHarness(**{
+        'wind.mode': 'constant', 'wind.duration': 0.0, 'wind.force_y': 3.0})
+    node.time = node.last_nominal_time = 10.0
+    node._step()
+    node.time = 11.0
+    node._step()
+    assert node.wind_force == (0.0, 0.0)
+    assert node.cmd_pub.messages[-1].twist.linear.x == 0.0
+    assert len(node.clear_pub.messages) == 1
+    node.last_nominal_time = 11.0
+    node._step()
+    assert node.wind_force == (0.0, 3.0)
+    assert len(node.wrench_pub.messages) == 2
+
+
+def test_wheel_odometry_and_sensor_drift_do_not_change_physical_heading():
+    node = InjectorHarness(**{'feedback': 'odom', 'sensor.yaw_drift_rate': 0.2})
+    truth = Odometry()
+    truth.pose.pose.orientation.z = math.sin(math.pi / 4)
+    truth.pose.pose.orientation.w = math.cos(math.pi / 4)
+    node._on_true_pose(truth)
+    node.time = 10.0
+    odom = Odometry()
+    odom.pose.pose.orientation.w = 1.0
+    node._on_pose(odom, in_world_frame=False)
+    assert node.robot_yaw == pytest.approx(math.pi / 2)
+    measured = node.odom_pub.messages[-1].pose.pose.orientation
+    assert 2 * math.atan2(measured.z, measured.w) == pytest.approx(2.0)
+
+
+def test_rviz_body_transform_matches_true_pose():
+    transforms = []
+    node = SimpleNamespace(frame_id='world', robot_tf=SimpleNamespace(sendTransform=transforms.append))
+    truth = Odometry()
+    truth.header.stamp.sec = 12
+    truth.pose.pose.position.x = 0.4
+    truth.pose.pose.position.y = -0.2
+    truth.pose.pose.position.z = 0.01
+    truth.pose.pose.orientation.z = math.sin(0.5)
+    truth.pose.pose.orientation.w = math.cos(0.5)
+    controller_module.TrackingControllerNode._on_ground_truth(node, truth)
+    transform = transforms[0]
+    assert transform.header.frame_id == 'world'
+    assert transform.child_frame_id == 'base_footprint'
+    assert transform.header.stamp == truth.header.stamp
+    assert transform.transform.translation.x == truth.pose.pose.position.x
+    assert transform.transform.translation.y == truth.pose.pose.position.y
+    assert transform.transform.translation.z == truth.pose.pose.position.z
+    assert transform.transform.rotation == truth.pose.pose.orientation
+    assert node.truth.theta == pytest.approx(1.0)

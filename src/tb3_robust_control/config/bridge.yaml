@@ -18,11 +18,9 @@
   gz_type_name: "gz.msgs.Odometry"
   direction: GZ_TO_ROS
 
-- ros_topic_name: "tf"
-  gz_topic_name: "tf"
-  ros_type_name: "tf2_msgs/msg/TFMessage"
-  gz_type_name: "gz.msgs.Pose_V"
-  direction: GZ_TO_ROS
+# RViz gets world -> base_footprint from the true pose in controller_node.
+# Do not bridge DiffDrive's odom -> base_footprint: it would give the same child
+# a second parent and make the displayed body follow wheel slip instead of Gazebo.
 
 - ros_topic_name: "cmd_vel"
   gz_topic_name: "cmd_vel"

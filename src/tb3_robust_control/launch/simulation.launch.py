@@ -7,6 +7,7 @@ Example:
 Run `ros2 launch tb3_robust_control simulation.launch.py --show-args` for all arguments.
 """
 
+import atexit
 import math
 import os
 import re
@@ -21,6 +22,7 @@ from launch.actions import (AppendEnvironmentVariable, DeclareLaunchArgument,
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
+from tb3_robust_control.simulation_session import SimulationSession
 from tb3_robust_control.trajectories import make_trajectory
 import yaml
 
@@ -35,6 +37,7 @@ ARGUMENTS = [
     ('nvidia_gpu', 'auto', 'render the Gazebo GUI and RViz on the NVIDIA GPU of hybrid laptops (PRIME '
      'offload): auto (if nvidia-smi is found) | true | false'),
     ('rviz', 'true', 'start RViz'),
+    ('plot', 'false', 'open result curves and save a PNG when tracking finishes'),
     ('x0', '0.0', 'initial x offset of the robot from the start of the reference [m]'),
     ('y0', '0.0', 'initial y offset of the robot from the start of the reference [m]'),
     ('yaw0', '0.0', 'initial heading offset of the robot from the reference heading [rad]'),
@@ -65,8 +68,10 @@ GROUND_TRUTH_PLUGIN = """
 
 
 def robot_sdf(tb3_share: str, wheel_friction: float) -> str:
-    """Copy of the official Burger model with: wheel friction set to `wheel_friction`,
-    a quasi frictionless caster (rolling ball) and a ground-truth odometry plugin."""
+    """Prepare the Burger model with wheel friction and ground-truth odometry.
+
+    The caster rolls with near-zero friction.
+    """
     with open(os.path.join(tb3_share, 'models', 'turtlebot3_burger', 'model.sdf')) as f:
         sdf = f.read()
     sdf = re.sub(r'<mu>[^<]*</mu>', f'<mu>{wheel_friction}</mu>', sdf)
@@ -83,16 +88,20 @@ def robot_sdf(tb3_share: str, wheel_friction: float) -> str:
 
 
 def gpu_environment(mode: str) -> dict:
-    """PRIME render offload: on hybrid laptops the GUIs otherwise run on the integrated GPU,
-    which slows the whole simulation down (real-time factor ~0.3 instead of 1)."""
+    """Select PRIME render offload on hybrid laptops.
+
+    Rendering on the integrated GPU slows the simulation down (real-time factor ~0.3 instead of 1).
+    """
     if mode == 'false' or (mode == 'auto' and shutil.which('nvidia-smi') is None):
         return {}
     return {'__NV_PRIME_RENDER_OFFLOAD': '1', '__GLX_VENDOR_LIBRARY_NAME': 'nvidia'}
 
 
 def camera_command(cx: float, cy: float, env: dict) -> ExecuteProcess:
-    """Move the Gazebo GUI camera above the south-west corner, looking at the robot area
-    (retried until the GUI is ready)."""
+    """Move the Gazebo camera above the south-west corner of the robot area.
+
+    Retry until the GUI is ready.
+    """
     x, y, z = cx - 2.0, cy - 3.0, 4.5
     yaw = math.atan2(cy - y, cx - x)
     pitch = math.atan2(z, math.hypot(cx - x, cy - y))
@@ -140,7 +149,11 @@ def launch_setup(context):
     x0, y0 = xs + float(arg['x0']), ys + float(arg['y0'])
     yaw0 = math.atan2(math.sin(yaws + float(arg['yaw0'])), math.cos(yaws + float(arg['yaw0'])))
 
+    session = SimulationSession()
+    atexit.register(session.close)
+
     actions = [
+        SetEnvironmentVariable('GZ_PARTITION', session.partition),
         AppendEnvironmentVariable('GZ_SIM_RESOURCE_PATH', os.path.join(tb3, 'models')),
         # Gazebo transport on the loopback interface: the simulation keeps running if the
         # network (Wi-Fi) drops
@@ -179,6 +192,7 @@ def launch_setup(context):
             'log_dir': arg['log_dir'],
             'run_name': arg['run_name'],
             'auto_shutdown': arg['auto_shutdown'].lower() == 'true',
+            'plot_results': arg['plot'].lower() == 'true',
         }])
     actions.append(controller)
     gpu_env = gpu_environment(arg['nvidia_gpu'])
@@ -200,6 +214,8 @@ def launch_setup(context):
         f"[tb3_robust_control] world={os.path.basename(world)} controller={arg['controller']} "
         f"trajectory={arg['trajectory']} "
         f"scenario={scenario_name} feedback={arg['feedback']} duration={arg['duration']} s")))
+    actions.append(LogInfo(msg=(f'[tb3_robust_control] ROS_DOMAIN_ID={session.domain} '
+                                f'GZ_PARTITION={session.partition}')))
     return actions
 
 

@@ -46,6 +46,10 @@ huit pendant 180 s, sans perturbation. Gazebo met environ 20 s à charger, puis 
 Dans RViz : **jaune** = zone du robot, **vert** = référence, **bleu** = trajectoire réelle, **orange** = trajectoire
 mesurée (ce que voit le contrôleur).
 
+La vue RViz est inclinée pour montrer le châssis et les roues. Le modèle du robot suit la **pose vraie de Gazebo**,
+sur la trajectoire bleue ; le bruit de mesure et l'odométrie des roues ne déplacent pas artificiellement son corps.
+La vue de dessus reste disponible dans le panneau **Views**, sous le nom **Top view**.
+
 ### Variantes utiles
 
 ```bash
@@ -84,6 +88,9 @@ ros2 launch tb3_robust_control simulation.launch.py --show-args
 
 **Ctrl+C** dans le terminal. L'essai en cours est quand même sauvegardé (« partial run saved »).
 
+Attendre que le terminal rende la main avant de relancer. Chaque lancement crée une session Gazebo distincte,
+et un second lancement sur le même domaine ROS est refusé pour éviter que deux contrôleurs commandent le même robot.
+
 ---
 
 ## 4. Ajouter du bruit et des perturbations
@@ -101,6 +108,9 @@ ros2 launch tb3_robust_control simulation.launch.py scenario:=sensor_noise
 | `model_mismatch` | erreur de modèle : le robot exécute 95 % de v et 110 % de ω |
 | `actuator_disturbance` | perturbations sinusoïdales sur v et ω, échelon sur ω entre 60 et 70 s, retard de 50 ms, retard du 1er ordre de 0,15 s |
 | `wind_gust` | poussée latérale de 20 N pendant 2 s à t = 70 s |
+| `push_lateral` | poussée de 15 N vers la gauche du robot pendant 1 s, toutes les 20 s à partir de t = 15 s |
+| `wind_constant` | force constante de 3 N vers +y du monde à partir de t = 10 s ; utiliser `wheel_friction:=0.3` |
+| `wind_turbulent` | force moyenne de 2 N vers +y, fluctuations de 1,5 N sur chaque axe toutes les 0,5 s ; utiliser `wheel_friction:=0.3` |
 | `combined` | tout à la fois, à des niveaux modérés |
 
 Le terminal affiche les perturbations actives au démarrage (`Active disturbances: ...`).
@@ -142,6 +152,8 @@ disturbance_injector:
 
     # --- Force externe appliquée par Gazebo (poussée, rafale) ---
     wind.enabled: true
+    wind.mode: gust                 # une seule poussée
+    wind.frame: world               # direction fixée dans la chambre
     wind.start: 40.0                # début [s]
     wind.duration: 2.0              # durée [s]
     wind.force_x: 0.0               # force en x [N] (repère du monde)
@@ -175,7 +187,104 @@ ros2 launch tb3_robust_control simulation.launch.py x0:=0.3 y0:=-0.2 yaw0:=0.5
 ros2 launch tb3_robust_control simulation.launch.py saturation:=box
 ```
 
-### 4.4 Tout combiner
+### 4.4 Tester le vent et les forces externes
+
+Après l'ajout des nouveaux scénarios, recompiler une fois pour les installer :
+
+```bash
+source /opt/ros/jazzy/setup.bash
+cd ~/ros2_ws
+colcon build --packages-select tb3_robust_control --symlink-install
+source install/setup.bash
+```
+
+Choisir un essai (une commande à la fois ; arrêter avec Ctrl+C avant de lancer le suivant) :
+
+```bash
+# Poussée unique de 20 N à 70 s, pendant 2 s, vers +y de la chambre
+ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_gust duration:=100.0
+
+# Poussées répétées de 15 N vers la gauche du robot : à 15, 35, 55... s, pendant 1 s
+ros2 launch tb3_robust_control simulation.launch.py scenario:=push_lateral duration:=75.0
+
+# Vent constant de 3 N à partir de 10 s, sur un sol glissant
+ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_constant wheel_friction:=0.3 duration:=75.0
+
+# Vent variable : moyenne de 2 N, fluctuations toutes les 0,5 s, sur un sol glissant
+ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_turbulent wheel_friction:=0.3 duration:=75.0
+```
+
+Le vent est représenté par une **force horizontale en newtons** appliquée au robot ; ce modèle ne calcule pas
+une vitesse d'air ni une force aérodynamique. Avec le frottement par défaut, une petite force peut être compensée
+par l'adhérence des roues. Pour comparer le vent sur sol glissant, lancer aussi un témoin avec
+`scenario:=nominal wheel_friction:=0.3`.
+
+Pour voir la force envoyée à Gazebo, ouvrir un second terminal, sourcer ROS et le workspace (§ 2), puis :
+
+```bash
+ros2 topic echo /disturbance/wind
+ros2 topic echo /tracking/error
+```
+
+La force affichée est toujours dans le repère du monde, y compris pour un scénario défini dans le repère du robot.
+Elle est supprimée à la fin de sa durée et lorsque le contrôleur cesse d'envoyer des commandes.
+
+**Personnaliser le vent et ajouter du bruit de mesure** :
+
+```bash
+cat > ~/mon_vent.yaml <<'YAML'
+disturbance_injector:
+  ros__parameters:
+    seed: 7
+    wind.enabled: true
+    wind.mode: turbulent
+    wind.frame: world
+    wind.start: 10.0
+    wind.duration: 30.0        # arrêt à t = 40 s ; 0 = jusqu'à la fin
+    wind.force_x: 0.0
+    wind.force_y: 2.0         # force moyenne [N]
+    wind.std: 1.5             # écart-type sur chacun des axes [N]
+    wind.update_period: 0.5   # intervalle entre deux tirages [s]
+    sensor.pos_noise_std: 0.005
+    sensor.yaw_noise_std: 0.01
+YAML
+
+ros2 launch tb3_robust_control simulation.launch.py \
+    scenario:=$HOME/mon_vent.yaml wheel_friction:=0.3 duration:=75.0
+```
+
+| Paramètre | Valeurs / effet |
+|---|---|
+| `wind.mode` | `gust` : poussée unique ; `gusts` : poussées répétées ; `constant` : force constante ; `turbulent` : moyenne + bruit gaussien |
+| `wind.frame` | `world` : direction fixe dans la chambre ; `robot` : x vers l'avant, y vers la gauche du robot |
+| `wind.start`, `wind.duration` | début et durée en secondes ; durée 0 signifie jusqu'à la fin pour `constant` et `turbulent` |
+| `wind.force_x`, `wind.force_y` | composantes de la force en N ; moyennes en mode `turbulent` |
+| `wind.period`, `wind.count` | intervalle entre poussées et nombre de poussées pour `gusts` ; nombre 0 signifie illimité |
+| `wind.std`, `wind.update_period` | écart-type en N et intervalle de tirage en secondes pour `turbulent` |
+
+Avec `frame: robot`, la direction d'une poussée (`gust` / `gusts`) est fixée au début de chaque poussée.
+Pour `constant` / `turbulent`, elle est réorientée toutes les `wind.update_period` secondes selon le cap réel.
+Les autres paramètres de bruit et d'actionneur du § 4.2 peuvent être ajoutés au même fichier YAML.
+
+**Mesures de calibration** dans la chambre, sur le huit pendant 75 s avec `inh_smc` et la pose vraie :
+
+| Essai | Frottement | Erreur RMS | Erreur max |
+|---|---|---|---|
+| Sans perturbation | 1,0 | 1,4 mm | 12,5 mm |
+| Poussées latérales | 1,0 | 4,4 mm | 21,6 mm |
+| Sans vent, sol glissant | 0,3 | 8,7 mm | 31,8 mm |
+| Vent constant | 0,3 | 2,8 mm | 14,6 mm |
+| Vent turbulent | 0,3 | 75,3 mm | 252,3 mm |
+
+Le vent turbulent est le scénario le plus visible de ces essais. Les résultats complets sont dans
+`~/rnc_results/wind_validation_20261012/` ; conditions détaillées dans
+[`documentation/05_simulation.md` § 8](documentation/05_simulation.md#8-validation-du-vent-dans-la-chambre-2026-10-12).
+
+```bash
+ros2 run tb3_robust_control plot_results ~/rnc_results/wind_validation_20261012/mu03/*_figure8_*.csv
+```
+
+### 4.5 Tout combiner
 
 ```bash
 ros2 launch tb3_robust_control simulation.launch.py \
@@ -190,11 +299,50 @@ ros2 launch tb3_robust_control simulation.launch.py \
 À la fin de chaque essai, les métriques s'affichent dans le terminal et l'essai est sauvegardé dans `~/rnc_results/`
 (un `.csv` avec toutes les mesures et un `.json` avec les métriques).
 
+**Ouvrir automatiquement les courbes à la fin de l'essai** :
+
+```bash
+ros2 launch tb3_robust_control simulation.launch.py \
+    scenario:=push_lateral duration:=75.0 plot:=true
+```
+
+La fenêtre s'ouvre à la fin du suivi, sans devoir arrêter Gazebo ni RViz. Un `.png` est aussi sauvegardé à côté
+du CSV. Avec `auto_shutdown:=true`, la simulation se ferme et les courbes restent ouvertes. Un essai interrompu
+avec Ctrl+C peut également être tracé s'il contient au moins deux mesures.
+
+**Afficher le dernier essai sauvegardé**, depuis un terminal sourcé comme au § 2 :
+
+```bash
+ros2 run tb3_robust_control plot_results --latest
+
+# Sauvegarder sans ouvrir de fenêtre (PNG, ou .pdf/.svg)
+ros2 run tb3_robust_control plot_results --latest --save ~/rnc_results/dernier_essai.png --no-show
+```
+
+`--latest` cherche dans `~/rnc_results/`, y compris les sous-dossiers de campagnes, et ignore les tableaux
+`summary.csv`. Pour un autre dossier : `--latest --log-dir /chemin/vers/mes_resultats`.
+
+La figure contient :
+
+| Courbe / tableau | Ce qu'on observe |
+|---|---|
+| Trajectoire XY | référence, pose vraie et pose mesurée |
+| Erreur totale de position | distance du robot à la référence : √(ex² + ey²) |
+| Erreurs en x, y et en cap | écarts pose vraie − référence ; le cap est ramené à [−π, π] |
+| Vitesses linéaire et angulaire | référence, commande du contrôleur et commande envoyée à Gazebo après perturbations |
+| Forces Fx et Fy | force externe commandée en newtons, dans le repère du monde |
+| Indicateurs | RMSE, erreur maximale, IAE et ISE en x/y, effort moyen `P_avg` |
+
+Les zones colorées marquent les périodes d'application d'une force, séparément pour chaque poussée.
+La vitesse « appliquée » est la **commande transmise à Gazebo**, pas une mesure de vitesse du corps.
+
+Pour choisir un fichier ou comparer des essais :
+
 ```bash
 # Lister les essais
 ls ~/rnc_results/
 
-# Tracer un essai (trajectoire, erreurs en x et y, commandes)
+# Tracer un essai avec toutes les courbes
 ros2 run tb3_robust_control plot_results ~/rnc_results/<essai>.csv
 
 # Comparer plusieurs essais sur la même figure
@@ -206,6 +354,7 @@ ros2 run tb3_robust_control plot_results ~/rnc_results/<essai>.csv --save figure
 
 Métriques : `IAE_x`, `IAE_y` (intégrale de |erreur|), `ISE_x`, `ISE_y` (intégrale de l'erreur²), `RMSE` et `max_error`
 (erreur de position), `P_avg` (effort de commande moyen, v² + ω²).
+`P_avg` est un indice de commande ; il ne représente pas une puissance mesurée en watts.
 
 Pendant un essai, l'erreur est publiée en direct :
 
@@ -235,6 +384,20 @@ ros2 run tb3_robust_control plot_results ~/rnc_results/batch_<date>/*_combined.c
 
 Un scénario personnalisé s'utilise aussi en lot : `--scenarios $HOME/mon_test.yaml`.
 
+Pour comparer le vent sur le même sol glissant (avec un essai nominal témoin) :
+
+```bash
+ros2 run tb3_robust_control run_experiments \
+    --controllers inh_smc fbsmc kanayama \
+    --scenarios nominal wind_constant wind_turbulent \
+    --trajectory figure8 --duration 75 \
+    --launch-args wheel_friction:=0.3
+```
+
+`--launch-args` transmet les arguments de lancement à chaque essai, par exemple `world:=empty` ou `feedback:=odom`.
+Pour tracer tous les essais de ce lot, sélectionner `*_figure8_*.csv` ; `summary.csv` contient uniquement
+le tableau des métriques et ne peut pas être tracé comme une trajectoire.
+
 ---
 
 ## 7. Modifier les réglages
@@ -259,7 +422,9 @@ scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au �
 | Problème | Solution |
 |---|---|
 | `world 'room' not found` ou erreur `can't copy ... doesn't exist` à la compilation | Recompiler proprement : `cd ~/ros2_ws && rm -rf build/tb3_robust_control install/tb3_robust_control && colcon build --packages-select tb3_robust_control --symlink-install` |
-| Le robot ne bouge pas, ou des topics semblent mélangés | Un ancien Gazebo tourne encore : `pgrep -a gz`, puis `pkill -f "gz sim"` |
+| `A tb3_robust_control simulation is already running` | Arrêter l'essai précédent avec Ctrl+C dans son terminal, attendre son arrêt, puis relancer |
+| Le robot apparaît loin de la zone dès le départ, ou des topics sont mélangés | Vérifier qu'un ancien essai lancé avec une ancienne version ne tourne plus. Les nouveaux lancements isolent Gazebo automatiquement |
+| Le corps du robot manque dans RViz | Relancer avec la configuration fournie ; `TurtleBot3` doit être coché, avec `Fixed Frame: world`. Le corps est placé avec la pose vraie, indépendamment du bruit et du glissement |
 | Simulation lente (le facteur temps réel affiché en bas à droite de Gazebo est très inférieur à 100 %) | Vérifier que la carte NVIDIA est utilisée (`nvidia_gpu:=true`), ou lancer avec `gui:=false` |
-| `gz topic -l` ne voit pas les topics de la simulation | Ajouter `GZ_IP=127.0.0.1` : `GZ_IP=127.0.0.1 gz topic -l` |
+| `gz topic -l` ne voit pas les topics de la simulation | Dans ce terminal, définir `GZ_IP=127.0.0.1` et `GZ_PARTITION` avec la valeur affichée au démarrage, puis lancer `gz topic -l` |
 | `turtlebot3_gazebo` introuvable | `sudo apt install ros-jazzy-turtlebot3-gazebo`, puis refaire le § 2 |
