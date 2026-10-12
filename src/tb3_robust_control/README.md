@@ -188,6 +188,9 @@ from an initial offset, robustness to bounded disturbances, reference derivative
 
 - **The robot does not move / topics are mixed up**: a Gazebo server from an earlier run may still be alive.
   Check with `pgrep -a gz` and stop it with `pkill -f "gz sim"`.
+- **`world 'room' not found`** or **`can't copy ... doesn't exist`** at build time: the package was built before a
+  file was added or renamed and `--symlink-install` kept stale links. Rebuild it cleanly:
+  `rm -rf build/tb3_robust_control install/tb3_robust_control && colcon build --packages-select tb3_robust_control --symlink-install`.
 - **`turtlebot3_gazebo` not found**: install it (`sudo apt install ros-jazzy-turtlebot3-gazebo`) and source
   `/opt/ros/jazzy/setup.bash`.
 - **Low memory**: run without the Gazebo GUI (`gui:=false`), RViz is enough to follow the robot.
