@@ -110,7 +110,8 @@ The robot tracks a figure-eight in the free 2 m × 2 m area at the center of a f
 desk, bookshelf, ...). Gazebo and RViz show the reference, true and measured paths, and the metrics are saved to
 `~/rnc_results/`. Noise and disturbances (model mismatch, actuator
 disturbances, delay, sensor noise, wind gusts, wheel slip, odometry drift) are configured with YAML scenario files.
-See the [package README](src/tb3_robust_control/README.md) for all options.
+See the [package README](src/tb3_robust_control/README.md) for all options, or the step-by-step
+[user guide (French)](guide.md) for every command.
 
 ## Repository Structure
 
