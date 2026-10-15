@@ -146,7 +146,7 @@ ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_gust
 | Scénario | Ce qu'il émule | Lien avec `04_plan_de_travail.md` |
 |---|---|---|
 | `nominal` | simulation idéale | P0 |
-| `model_mismatch` | rayon de roue −5 %, entraxe ≈ −9 % : $`v_{réel} = 0{,}95\,v`$, $`\omega_{réel} = 1{,}10\,\omega`$ | P1 |
+| `model_mismatch` | rayon de roue −5 %, entraxe effectif ≈ −14 % : $`v_{réel} = 0{,}95\,v`$, $`\omega_{réel} = 1{,}10\,\omega`$ | P1 |
 | `actuator_disturbance` | sinus sur $`v`$ (0,02 m/s) et $`\omega`$ (0,2 rad/s), échelon de 0,3 rad/s sur $`\omega`$ à 60–70 s, retard de 50 ms, retard du 1er ordre de 0,15 s | P2, P3, P4 |
 | `sensor_noise` | bruit gaussien : 5 mm sur x, y ; 0,01 rad sur le cap ; 5 mm/s sur $`v`$ ; 0,02 rad/s sur $`\omega`$ | P6 |
 | `wind_gust` | force latérale de 20 N pendant 2 s à $`t = 70`$ s (comme le souffleur de l'article) | perturbation externe |

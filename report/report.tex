@@ -1,0 +1,630 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.4cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{remark}{Remark}
+\newcommand{\sgn}{\operatorname{sign}}
+\newcommand{\sat}{\operatorname{sat}}
+\newcommand{\R}{\mathbb{R}}
+
+\title{Robust Nonlinear Trajectory Tracking of a TurtleBot3:\\
+Controller Design and Disturbance Modeling}
+\author{Rassi M}
+\date{October 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report describes how the robust nonlinear trajectory tracking controller of a TurtleBot3 Burger
+(differential-drive robot) was modeled and implemented, and how the disturbances used to test its robustness were
+modeled in simulation. The controller is the finite-time, flatness-based integral nonlinear hyperplane sliding
+mode controller (INH-SMC) of Rehman et al.~\cite{rehman2025}. The control law printed in that paper is not
+consistent with its own stability proof; we derive the law that produces exactly the closed loop used in the
+proof and show how it is mapped to the velocity commands of the robot under wheel-speed saturation.
+Disturbances are injected at three levels: on the actuators (model mismatch, additive perturbations, delay and
+unmodeled dynamics), on the sensors (noise, bias, drift), and physically, as external forces applied to the
+robot body in Gazebo (single pushes, repeated pushes, steady and turbulent wind). We show how each of them
+enters the flat model of the robot, which explains the robustness observed in ROS~2/Gazebo simulations.
+\end{abstract}
+
+\tableofcontents
+
+%==========================================================================================
+\section{Introduction}
+
+Trajectory tracking of wheeled mobile robots is a classical nonlinear control problem: the robot is
+nonholonomic (it cannot move sideways), its inputs are bounded, and in practice it is affected by parameter
+errors, actuator dynamics, delays, wheel slip and external forces. Robust nonlinear controllers aim at
+guaranteeing convergence, or at least bounded tracking errors, despite these uncertainties.
+
+This project reproduces and analyzes the controller of Rehman et al.~\cite{rehman2025}, which was validated
+on a real TurtleBot3 exposed to wind gusts. The work was carried out in simulation (ROS~2 Jazzy, Gazebo
+Harmonic, TurtleBot3 Burger) before experiments on the real robot. The contributions described here are:
+\begin{itemize}
+  \item a control law consistent with the stability proof of the paper, with its implementation on a
+        velocity-controlled robot (dynamic extension, singularity handling, wheel-speed saturation);
+  \item a disturbance model covering actuator, sensor and physical (external force) perturbations, and its
+        interpretation in the flat coordinates of the robot;
+  \item a reproducible simulation framework in which every disturbance is configured by a file, and first
+        validation results.
+\end{itemize}
+
+%==========================================================================================
+\section{Robot model}
+
+\subsection{Kinematics and nonholonomic constraint}
+The pose of the robot is $q = [x, y, \theta]^\top$, where $(x, y)$ is the middle point of the wheel axle and
+$\theta$ the heading. With the linear velocity $v$ and the angular velocity $\omega$ as inputs, the kinematic
+(unicycle) model is
+\begin{equation}
+  \dot x = v\cos\theta, \qquad \dot y = v\sin\theta, \qquad \dot\theta = \omega,
+  \label{eq:unicycle}
+\end{equation}
+which embeds the nonholonomic constraint $\dot x\sin\theta - \dot y\cos\theta = 0$ (no lateral motion).
+The wheel angular velocities $\omega_R, \omega_L$ are related to the inputs by
+\begin{equation}
+  v = \frac{r}{2}(\omega_R + \omega_L), \qquad \omega = \frac{r}{L}(\omega_R - \omega_L),
+\end{equation}
+with the wheel radius $r$ and the wheel separation $L$ (Table~\ref{tab:tb3}).
+
+\begin{table}[ht]
+\centering
+\caption{TurtleBot3 Burger parameters used in the controller (ROBOTIS firmware and model files).}
+\label{tab:tb3}
+\begin{tabular}{lll}
+\toprule
+Parameter & Symbol & Value \\
+\midrule
+Wheel radius & $r$ & \SI{0.033}{m} \\
+Wheel separation & $L$ & \SI{0.160}{m} \\
+Maximum wheel speed (firmware) & $\bar\omega_w$ & 61 rpm $=$ \SI{6.39}{rad/s} \\
+Maximum linear speed & $\bar v = r\bar\omega_w$ & \SI{0.211}{m/s} \\
+Maximum angular speed ($v = 0$) & $2\bar v / L$ & \SI{2.63}{rad/s} \\
+Velocity command interface & & \texttt{/cmd\_vel} ($v$, $\omega$), wheel velocity loops \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The Burger is driven by Dynamixel XL430 actuators, which have no current (torque) control mode: the robot is
+commanded in velocity, and the motor dynamics are hidden behind the internal velocity loops of the actuators.
+The controller is therefore designed at the kinematic level, and the actuator dynamics are treated as an
+unmodeled dynamics against which the controller must be robust.
+
+\subsection{Wheel-speed limits}
+The saturation acts on each wheel, $|\omega_R|, |\omega_L| \le \bar\omega_w$. In the $(v,\omega)$ plane, the
+admissible set is the diamond
+\begin{equation}
+  |v| + \frac{L}{2}|\omega| \le \bar v,
+  \label{eq:diamond}
+\end{equation}
+shown in Figure~\ref{fig:diamond}. The maximum linear and angular speeds cannot be reached simultaneously,
+whereas the reference paper saturates $v$ and $\omega$ independently (box $|v| \le 0.22$, $|\omega| \le 2.84$).
+
+\subsection{Disturbed kinematics}
+To describe the disturbances, the robot is assumed to execute the velocities
+$v_a = v + \delta_v$ and $\omega_a = \omega + \delta_\omega$ instead of the commanded ones, and to slide
+laterally with velocity $v_\perp$ (positive to the left of the robot):
+\begin{equation}
+  \dot x = v_a\cos\theta - v_\perp\sin\theta, \qquad
+  \dot y = v_a\sin\theta + v_\perp\cos\theta, \qquad
+  \dot\theta = \omega_a.
+  \label{eq:disturbed}
+\end{equation}
+The terms $\delta_v$ and $\delta_\omega$ are \emph{matched} disturbances (they enter through the inputs),
+whereas the lateral slip $v_\perp$ is \emph{unmatched}: it acts in the direction the robot cannot move to.
+
+\subsection{Differential flatness}
+The kinematic model~\eqref{eq:unicycle} is differentially flat with the flat outputs $\Gamma = [x, y]^\top$
+\cite{fliess1995}. Differentiating twice,
+\begin{equation}
+  \ddot\Gamma = \underbrace{\begin{bmatrix}\cos\theta & -v\sin\theta\\ \sin\theta & v\cos\theta\end{bmatrix}}_{N(\theta, v)}
+  \begin{bmatrix}\dot v\\ \omega\end{bmatrix},
+  \qquad \det N = v,
+  \label{eq:flat}
+\end{equation}
+so that, for $v \neq 0$, the input $[\dot v, \omega]^\top = N^{-1}\nu$ turns the robot into two double
+integrators $\ddot\Gamma_i = \nu_i$, $i \in \{x, y\}$. The linear velocity becomes a state (dynamic extension),
+obtained by integrating $\dot v$.
+
+\begin{proposition}[Disturbances in the flat coordinates]
+\label{prop:flat-disturbance}
+For the disturbed model~\eqref{eq:disturbed} with $\dot v$ and $\omega$ as inputs,
+\begin{equation}
+  \ddot\Gamma = N(\theta, v)\begin{bmatrix}\dot v\\ \omega\end{bmatrix} + \varpi, \qquad
+  \varpi = R(\theta)\begin{bmatrix}
+      \dot\delta_v - \omega_a v_\perp \\
+      \dot v_\perp + v\,\delta_\omega + \omega\,\delta_v + \delta_v\delta_\omega
+  \end{bmatrix},
+  \label{eq:varpi}
+\end{equation}
+where $R(\theta)$ is the rotation matrix of angle $\theta$.
+\end{proposition}
+\begin{proof}
+From~\eqref{eq:disturbed}, $\dot\Gamma = R(\theta)[v_a, v_\perp]^\top$. Differentiating, with
+$\dot R = \omega_a R S$ and $S = \begin{bmatrix}0 & -1\\ 1 & 0\end{bmatrix}$,
+$\ddot\Gamma = R(\theta)\,[\dot v_a - \omega_a v_\perp,\; \dot v_\perp + \omega_a v_a]^\top$.
+The nominal part is $N[\dot v, \omega]^\top = R(\theta)[\dot v, v\omega]^\top$; subtracting it and using
+$v_a\omega_a - v\omega = v\delta_\omega + \omega\delta_v + \delta_v\delta_\omega$ gives~\eqref{eq:varpi}.
+\end{proof}
+
+This expression is consistent with the disturbance term $\bar D$ of~\cite{rehman2025}, written there with
+generic additive disturbances on $\dot x$, $\dot y$, $\dot\theta$. It shows how every physical disturbance of
+Section~\ref{sec:disturbances} reaches the controller: through $\varpi$, added to the virtual input
+$\nu$ in the flat coordinates. Two consequences are used later:
+\begin{itemize}
+  \item a yaw-rate error $\delta_\omega$ creates a lateral acceleration $v\,\delta_\omega$;
+  \item a \emph{step} on $\delta_v$ or on $v_\perp$ creates an impulse on $\varpi$ (through $\dot\delta_v$ and
+        $\dot v_\perp$), i.e.\ it violates any bound on $\varpi$ at the step instant.
+\end{itemize}
+
+%==========================================================================================
+\section{Robust nonlinear controller}
+\label{sec:controller}
+
+\subsection{Integral terminal sliding surface and hyperplane manifold}
+With the tracking error $e_i = \Gamma_i - \Gamma_{i,d}$ of each flat output, the INH-SMC~\cite{rehman2025}
+combines an integral terminal sliding surface
+\begin{equation}
+  s_i = \kappa_{i1} e_i + \kappa_{i2}\int_0^t |e_i|^{\Phi_i}\sgn(e_i)\,d\tau, \qquad
+  \kappa_{i1}, \kappa_{i2} > 0,\; \Phi_i \in (0.5, 1),
+  \label{eq:s}
+\end{equation}
+with a nonsingular hyperplane-based manifold, in the spirit of nonsingular terminal sliding
+modes~\cite{feng2002}
+\begin{equation}
+  \sigma_i = s_i + \mu_i |\dot s_i|^{\beta_i}\sgn(\dot s_i), \qquad \mu_i > 0,\; \beta_i \in (1, 2).
+  \label{eq:sigma}
+\end{equation}
+On $\sigma_i = 0$, $\dot s_i \to 0$ in finite time, then $s_i \to 0$, and finally $e_i$ obeys
+$\kappa_{i1}\dot e_i = -\kappa_{i2}|e_i|^{\Phi_i}\sgn(e_i)$, which converges in finite time since $\Phi_i < 1$.
+
+\subsection{The printed control law and the stability proof}
+With $\ddot\Gamma_i = \nu_i + \varpi_i$, the derivatives of~\eqref{eq:s}--\eqref{eq:sigma} are
+\begin{align}
+  \dot s_i &= \kappa_{i1}\dot e_i + \kappa_{i2}|e_i|^{\Phi_i}\sgn(e_i), \\
+  \ddot s_i &= \kappa_{i1}(\nu_i + \varpi_i - \ddot\Gamma_{i,d}) + \kappa_{i2}\Phi_i|e_i|^{\Phi_i-1}\dot e_i, \\
+  \dot\sigma_i &= \dot s_i + \mu_i\beta_i|\dot s_i|^{\beta_i-1}\ddot s_i .
+  \label{eq:sigmadot}
+\end{align}
+Theorem~1 of~\cite{rehman2025} is proved with the reaching dynamics
+\begin{equation}
+  \dot\sigma_i = \mu_i\beta_i|\dot s_i|^{\beta_i-1}\bigl(-\Upsilon_{i1}\sigma_i - \Upsilon_{i2}\sgn(\sigma_i)
+  + \kappa_{i1}\varpi_i\bigr), \qquad \Upsilon_{i1}, \Upsilon_{i2} > 0,
+  \label{eq:reaching}
+\end{equation}
+which make $\sigma_i$ reach zero in finite time when $|\kappa_{i1}\varpi_i| \le \Upsilon_{i2}$.
+The control law printed in the paper (its Eqs.~20--21) does not produce~\eqref{eq:reaching}: its equivalent
+term contains the reference \emph{velocity} $\dot\Gamma_{i,d}$, whereas $\nu_i$ acts at the
+\emph{acceleration} level, and it does not cancel the terms $\dot s_i$ and
+$\kappa_{i2}\Phi_i|e_i|^{\Phi_i-1}\dot e_i$ of~\eqref{eq:sigmadot}.
+
+\begin{proposition}[Control law consistent with Theorem~1]
+\label{prop:law}
+The virtual input
+\begin{equation}
+  \nu_i = \ddot\Gamma_{i,d} - \frac{1}{\kappa_{i1}}\Bigl(
+      \kappa_{i2}\Phi_i|e_i|^{\Phi_i-1}\dot e_i
+    + \frac{1}{\mu_i\beta_i}|\dot s_i|^{2-\beta_i}\sgn(\dot s_i)
+    + \Upsilon_{i1}\sigma_i + \Upsilon_{i2}\sgn(\sigma_i)\Bigr)
+  \label{eq:law}
+\end{equation}
+gives exactly the closed-loop dynamics~\eqref{eq:reaching}.
+\end{proposition}
+\begin{proof}
+Substituting~\eqref{eq:law} in $\ddot s_i$ gives
+$\ddot s_i = -\frac{1}{\mu_i\beta_i}|\dot s_i|^{2-\beta_i}\sgn(\dot s_i) - \Upsilon_{i1}\sigma_i
+- \Upsilon_{i2}\sgn(\sigma_i) + \kappa_{i1}\varpi_i$. In~\eqref{eq:sigmadot},
+$\mu_i\beta_i|\dot s_i|^{\beta_i-1}\cdot\frac{1}{\mu_i\beta_i}|\dot s_i|^{2-\beta_i}\sgn(\dot s_i) = \dot s_i$,
+which cancels the first term of $\dot\sigma_i$ and leaves~\eqref{eq:reaching}.
+\end{proof}
+
+The last two terms of~\eqref{eq:law} are exactly the switching term of the paper (its Eq.~21); the first two
+replace its equivalent term. Since $\beta_i \in (1, 2)$, the exponent $2-\beta_i \in (0,1)$ and the term in
+$\dot s_i$ is continuous. The factor $|e_i|^{\Phi_i-1}$ is singular at $e_i = 0$ (exponent $-0.05$ with the
+paper gains); $|e_i|$ is lower-bounded by $\varepsilon_e = 10^{-4}$\,m, so that the factor never exceeds
+$\varepsilon_e^{\Phi_i-1} \approx 1.6$.
+
+\begin{remark}[Robustness bound]
+With the gains of the paper (Table~\ref{tab:gains}), the condition of Theorem~1 reads
+$|\varpi_i| \le \Upsilon_{i2}/\kappa_{i1} = 0.02/3 \approx 6.7\times10^{-3}$\,m/s$^2$. By~\eqref{eq:varpi}, a
+yaw-rate disturbance of only $0.07$\,rad/s at $v = 0.1$\,m/s already reaches this bound. Larger disturbances
+are not rejected in finite time; the tracking error then remains bounded and is reduced by the
+other terms of the law, but more slowly.
+\end{remark}
+
+\subsection{From the virtual input to the robot commands}
+The robot receives $(v, \omega)$. The virtual input is mapped through $N^{-1}$ and the linear velocity is
+integrated:
+\begin{equation}
+  \dot v = \nu_x\cos\theta + \nu_y\sin\theta, \qquad
+  \omega = \frac{-\nu_x\sin\theta + \nu_y\cos\theta}{v}, \qquad
+  v(t) = v_r(0) + \int_0^t \dot v\,d\tau .
+\end{equation}
+Implementation details:
+\begin{itemize}
+  \item \emph{Singularity at $v = 0$.} The denominator is replaced by $\pm\max(|v|, v_{\min})$ with
+        $v_{\min} = 0.02$\,m/s. All reference trajectories keep $v_r > 0.03$\,m/s.
+  \item \emph{Velocity feedback.} The flat velocity error $\dot e_i$ is computed from the measured body
+        velocity $v_m$, with $\dot\Gamma = v_m[\cos\theta, \sin\theta]^\top$. The disturbances are thus seen
+        through $\dot e$.
+  \item \emph{Discretization.} The controller runs at 30\,Hz, the odometry rate of the simulated robot. The integral
+        of~\eqref{eq:s} and the integrator of $v$ use forward Euler steps on the simulation clock.
+  \item \emph{Saturation and anti-windup.} The command is scaled into the diamond~\eqref{eq:diamond} by a
+        common factor, $(v, \omega) \leftarrow k(v, \omega)$ with
+        $k = \min\bigl(1, \bar v / (|v| + \tfrac{L}{2}|\omega|)\bigr)$, which keeps the curvature $\omega/v$
+        (Figure~\ref{fig:diamond}). The integrator state of $v$ is reset to the saturated value.
+  \item \emph{Chattering.} With $\sgn(\cdot)$ and a 30\,Hz loop, $\omega$ chatters by about $\pm0.1$\,rad/s
+        (higher-order sliding modes~\cite{levant2003} are another remedy).
+        An optional boundary layer replaces $\sgn(\sigma_i)$ by $\sat(\sigma_i/\phi)$; with $\phi = 0.005$ the
+        total variation of $\omega$ is divided by about three with an almost unchanged tracking error on the
+        unicycle model. The default keeps $\sgn$, as in the paper.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.42\linewidth]{diamond.pdf}
+\caption{Admissible velocities of the TurtleBot3 Burger (diamond) and the independent limits used in the
+paper (box). An infeasible command (cross) is scaled into the diamond along the line through the origin,
+which preserves the path curvature.}
+\label{fig:diamond}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\caption{Controller gains (identical for $x$ and $y$). INH-SMC: experimental gains of~\cite{rehman2025}.
+The paper does not give the FBSMC gains; the values below were chosen for this study.}
+\label{tab:gains}
+\begin{tabular}{ll}
+\toprule
+Controller & Gains \\
+\midrule
+INH-SMC & $\kappa_1 = 3$, $\kappa_2 = 0.1$, $\Phi = 0.95$, $\mu = 1.14$, $\beta = 1.28$,
+          $\Upsilon_1 = 0.04$, $\Upsilon_2 = 0.02$ \\
+FBSMC & $\lambda = 0.5$, $k_1 = 0.5$, $k_2 = 0.02$ \\
+Kanayama & $k_x = 1$\,s$^{-1}$, $k_y = 25$\,m$^{-2}$, $k_\theta = 10$\,m$^{-1}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Comparison controllers}
+Two controllers are used as references.
+\paragraph{FBSMC.} A classical sliding mode controller on the same flat model, with
+$s_i = \dot e_i + \lambda e_i$ and $\nu_i = \ddot\Gamma_{i,d} - \lambda\dot e_i - k_1 s_i - k_2\sgn(s_i)$,
+followed by the same mapping, dynamic extension and saturation. It is the comparison method
+of~\cite{rehman2025}.
+\paragraph{Kanayama.} The Lyapunov-based kinematic law of~\cite{kanayama1990}, written with the tracking error
+in the robot frame $[e_1, e_2, e_3]^\top$:
+\begin{equation}
+  v = v_r\cos e_3 + k_x e_1, \qquad \omega = \omega_r + v_r(k_y e_2 + k_\theta\sin e_3).
+\end{equation}
+It has no robustness term and no singularity at $v = 0$.
+
+%==========================================================================================
+\section{Disturbance modeling}
+\label{sec:disturbances}
+
+\subsection{Injection architecture}
+All disturbances are applied by a dedicated ROS~2 node placed between the controller and the simulated robot
+(Figure~\ref{fig:architecture}). The controller is unchanged and unaware of the disturbances: as on the real
+robot, it receives a measurement and sends a command. Every disturbance is disabled by default and configured
+by a scenario file; times are counted from the start of the tracking run. The node runs at 100\,Hz.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners, align=center, minimum height=1.5cm, font=\small, fill=#1},
+  box/.default={white},
+  arr/.style={-{Stealth[length=2.2mm]}, thick},
+  lab/.style={font=\scriptsize, midway}]
+  \node[box=blue!8, minimum width=2.9cm] (ctrl) {Reference\\+ controller\\(30 Hz)};
+  \node[box=orange!12, minimum width=3.3cm, right=2.4cm of ctrl] (inj) {Disturbance injector\\(100 Hz)};
+  \node[box=green!10, minimum width=2.6cm, right=2.4cm of inj] (gz) {Gazebo\\TurtleBot3};
+  \draw[arr] ([yshift=0.35cm]ctrl.east) -- node[lab, above] {$(v, \omega)$} ([yshift=0.35cm]inj.west);
+  \draw[arr] ([yshift=0.35cm]inj.east) -- node[lab, above] {$(v_a, \omega_a)$} ([yshift=0.35cm]gz.west);
+  \draw[arr] ([yshift=-0.35cm]gz.west) -- node[lab, below] {true pose} ([yshift=-0.35cm]inj.east);
+  \draw[arr] ([yshift=-0.35cm]inj.west) -- node[lab, below] {measured pose} ([yshift=-0.35cm]ctrl.east);
+  \draw[arr, red!70!black] (inj.north) -- ++(0,0.6) -| node[lab, above, pos=0.25] {external force $F(t)$} (gz.north);
+  \node[font=\scriptsize, align=center, below=0.15cm of inj] {actuator, sensor\\and force models};
+\end{tikzpicture}
+\caption{Disturbance injection. The injector modifies the commands executed by the robot, the measurements
+seen by the controller, and applies external forces to the robot body in Gazebo.}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{Actuator disturbances}
+The velocities executed by the robot are
+\begin{align}
+  \tilde v(t) &= g_v\,v(t) + b_v + A_v\sin(2\pi f t) + S_v\,\mathbf{1}_{[t_s,\,t_s+T_s)}(t) + n_v(t), \\
+  \tilde\omega(t) &= g_\omega\,\omega(t) + b_\omega + A_\omega\sin(2\pi f t) + S_\omega\,\mathbf{1}_{[t_s,\,t_s+T_s)}(t) + n_\omega(t),
+\end{align}
+with $n_v, n_\omega$ zero-mean Gaussian white noises. The commands are then delayed by $\tau_d$ (FIFO buffer)
+and filtered by a first-order lag of time constant $\tau_a$, discretized as
+\begin{equation}
+  u_a[k] = u_a[k-1] + \frac{\Delta t}{\tau_a + \Delta t}\bigl(\tilde u[k - d] - u_a[k-1]\bigr),
+\end{equation}
+where $d$ is the number of samples of the delay. Each term models a physical effect (Table~\ref{tab:actuator}).
+In the notation of~\eqref{eq:disturbed}, $\delta_v = v_a - v$ and $\delta_\omega = \omega_a - \omega$: all these
+disturbances are matched.
+
+\begin{table}[ht]
+\centering
+\caption{Actuator disturbance terms and their physical meaning.}
+\label{tab:actuator}
+\begin{tabular}{lll}
+\toprule
+Term & Parameters & Physical effect \\
+\midrule
+Multiplicative gains & $g_v$, $g_\omega$ & wrong $r$ or $L$, mean longitudinal slip \\
+Bias & $b_v$, $b_\omega$ & slope, unequal wheels \\
+Sine & $A_v$, $A_\omega$, $f$ & periodic perturbation \\
+Step & $S_v$, $S_\omega$, $t_s$, $T_s$ & sudden perturbation over a time window \\
+Noise & $\sigma_v$, $\sigma_\omega$ & noisy actuation \\
+Pure delay & $\tau_d$ & communication (Wi-Fi, DDS) \\
+First-order lag & $\tau_a$ & motor velocity loops (unmodeled dynamics) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For example, the scenario \texttt{model\_mismatch} uses $g_v = 0.95$ and $g_\omega = 1.10$. Since
+$g_v = r_{\text{real}}/r$ and $g_\omega = (r_{\text{real}}/r)(L/L_{\text{real}})$, this corresponds to a real wheel
+radius 5\,\% smaller and a real effective wheel separation about 14\,\% smaller than in the model. The scenario the scenario
+\texttt{actuator\_disturbance} combines sines of $0.02$\,m/s and $0.2$\,rad/s at $0.05$\,Hz, a step of
+$0.3$\,rad/s on $\omega$ between 60 and 70\,s, $\tau_d = 50$\,ms and $\tau_a = 0.15$\,s. By
+Proposition~\ref{prop:flat-disturbance}, the step on $\omega$ gives $|\varpi| \approx v\,S_\omega \approx 0.03$\,m/s$^2$,
+four to five times above the robustness bound of the paper gains.
+
+\subsection{Sensor disturbances}
+The controller receives the pose either from the true pose of the simulator (motion-capture-like
+measurement) or from the wheel odometry. The measurement model is
+\begin{equation}
+  x_m = x + b_x + n_x, \qquad y_m = y + b_y + n_y, \qquad \theta_m = \theta + \dot\psi\,t + n_\theta, \qquad
+  v_m = v + n_{v}, \qquad \omega_m = \omega + n_{\omega},
+\end{equation}
+with Gaussian noises, a constant position bias $(b_x, b_y)$ and a heading drift growing at the rate $\dot\psi$
+(gyroscope drift). Sensor errors do not act on the robot: they corrupt the errors $e_i$ and $\dot e_i$ used by
+the controller, hence they appear as a noise on the sliding variables rather than in $\varpi$.
+
+Wheel odometry is itself a sensor with a systematic error. In Gazebo, the heading of the odometry drifts by
+about 3\,\% of the rotation with respect to the true pose (cylinder-plane wheel contact), as a real odometry
+would. Tracking the odometry then makes the robot follow the reference \emph{in the odometry frame} while its
+true pose slowly diverges; this is why the controllers are evaluated with the true pose.
+
+\subsection{External forces}
+
+\subsubsection{Force profiles}
+External forces (wind, pushes) are prescribed as a horizontal force $F(t) \in \R^2$ applied to the robot body;
+no aerodynamic model is used. Four profiles are available, with the start time $t_0$, the duration $T$ and the
+nominal force $\bar F$:
+\begin{align}
+  \text{gust:} \quad & F(t) = \bar F\,\mathbf{1}_{[t_0,\,t_0+T)}(t), \\
+  \text{gusts:} \quad & F(t) = \bar F \text{ if } t \ge t_0,\ (t - t_0) \bmod P < T \text{ and }
+                            \lfloor (t-t_0)/P\rfloor < n, \text{ else } 0, \\
+  \text{constant:} \quad & F(t) = \bar F \text{ for } t \ge t_0 \text{ (during } T\text{, or until the end if } T = 0), \\
+  \text{turbulent:} \quad & F(t) = \bar F + w_k \text{ for } t \in [t_0 + k\Delta,\, t_0 + (k+1)\Delta),\quad
+                             w_k \sim \mathcal{N}(0, \sigma_F^2 I_2) \text{ i.i.d.}
+\end{align}
+The turbulent profile is a piecewise constant random wind: a mean force plus Gaussian gusts redrawn every
+$\Delta$ seconds. The force is expressed either in the world frame (a wind from a fixed direction) or in the
+robot frame, $F = R(\theta_{\text{true}})F_{\text{robot}}$, evaluated at the beginning of each push (or every
+$\Delta$ for continuous profiles), e.g.\ a push always coming from the right side of the robot. The true heading
+is used even when the controller uses odometry, so that a physical disturbance does not depend on a sensor
+error.
+
+\subsubsection{Application in Gazebo}
+The force is applied by the \texttt{ApplyLinkWrench} system of Gazebo to the canonical link of the robot. This
+system keeps a list of persistent wrenches and applies their \emph{sum} at every physics step; a clear message
+removes all of them. To apply a time-varying force, the injector therefore sends, at each change, only the
+difference with the force currently applied, $\Delta F_k = F_k - F_{k-1}$, and clears the list when the force
+returns to zero. The commanded force is also published and logged with the tracking data.
+
+\subsubsection{Effect on a nonholonomic wheeled robot}
+A force on the robot body does not simply add to the dynamics: it is transmitted through the wheel--ground
+contacts. Decomposing $F$ into a longitudinal component $F_\parallel$ and a lateral component $F_\perp$ in the
+robot frame:
+\begin{itemize}
+  \item $F_\parallel$ is opposed by the wheel velocity loops: as long as the wheels do not slip, the executed
+        velocity stays close to the command and $\delta_v \approx 0$;
+  \item $F_\perp$ is opposed by the lateral friction of the wheels. With a Coulomb model, the robot does not
+        move sideways while $|F_\perp| < \mu N_w$, where $N_w$ is the normal load on the wheels and $\mu$ the
+        friction coefficient; above this threshold, the robot slides with
+        $m\dot v_\perp \approx F_\perp - \mu N_w\sgn(v_\perp)$.
+\end{itemize}
+An external force thus produces a lateral slip velocity $v_\perp$ only beyond a stick--slip threshold
+proportional to $\mu$, and possibly a longitudinal slip (see~\cite{wang2008} for slip models of wheeled
+robots). In the flat coordinates, by~\eqref{eq:varpi}, it acts
+through $\dot v_\perp$ and $\omega_a v_\perp$: an unmatched kinematic disturbance becomes an additive disturbance
+$\varpi$ for the flatness-based controller, which can then steer the robot back to the reference. A push
+starting abruptly makes $\dot v_\perp$ large during the push, far above the robustness bound, so finite-time
+rejection is not guaranteed and the error is recovered afterwards.
+
+In the simulation, the friction coefficient of the wheels is a parameter (default $\mu = 1$, rubber on a hard
+floor; the floor has $\mu = 100$ and the physics engine keeps the smaller coefficient of the two surfaces in
+contact), and the caster is modeled as an almost frictionless ball ($\mu = 0.01$). The threshold was identified
+experimentally for $\mu = 1$ with pushes of 2--3\,s along the $y$ axis on a large figure-eight in an empty world:
+5\,N had no measurable effect, while 7, 10, 15 and 20\,N gave maximum deviations of about 2, 3, 5 and 15\,cm.
+The threshold was not identified for other friction coefficients.
+
+\subsubsection{The singularity under strong pushes}
+When a strong push moves the robot \emph{ahead} of the reference, the flatness-based controllers command a
+deceleration and $v$ approaches zero, where $N$ is singular: $\omega = (\cdots)/v$ grows until the saturation
+($\pm2.6$\,rad/s) and the robot turns on itself for a few seconds before recovering. This is a limitation of
+the method (the paper notes that $N$ is invertible only for $v \neq 0$), not of the implementation. The
+Kanayama law, which has no such singularity, recovers faster from strong pushes
+(Table~\ref{tab:comparison}).
+
+%==========================================================================================
+\section{Simulation environment and metrics}
+
+\paragraph{World.} A furnished bedroom of $6 \times 5$\,m (bed, nightstand, wardrobe, desk and chair, bookshelf,
+plant) with a free $2 \times 2$\,m robot area at its center, built from simple shapes. The default reference
+is a figure-eight $x = 0.8\sin u$, $y = 0.6\sin 2u$ ($u = 2\pi t/75$), which stays within $\pm0.8$\,m of the
+center with $v_r \in [0.05, 0.12]$\,m/s and respects the diamond~\eqref{eq:diamond} with a 30\,\% margin.
+\paragraph{Robot model.} The official TurtleBot3 Burger model of ROBOTIS, modified at spawn time: wheel friction
+set by a parameter, frictionless caster, and an odometry publisher that provides the true pose at 50\,Hz.
+\paragraph{Metrics.} Computed on the true pose over the whole run, with $e_x = x - x_r$, $e_y = y - y_r$ and
+$e_p = \sqrt{e_x^2 + e_y^2}$:
+\begin{equation}
+  \text{IAE}_i = \int |e_i|\,dt, \quad \text{ISE}_i = \int e_i^2\,dt, \quad
+  \text{RMSE} = \sqrt{\tfrac{1}{N}\textstyle\sum_k e_p[k]^2}, \quad
+  P_{\text{avg}} = \tfrac{1}{N}\textstyle\sum_k \bigl(v[k]^2 + \omega[k]^2\bigr),
+\end{equation}
+plus the maximum position error. $\text{IAE}$, $\text{ISE}$ and $P_{\text{avg}}$ follow Table~1 of~\cite{rehman2025}.
+
+%==========================================================================================
+\section{Results}
+
+\subsection{Tracking and external forces in the room}
+Table~\ref{tab:room} gives single runs of the INH-SMC with the paper gains (75\,s, true-pose feedback, diamond
+saturation, no sensor or actuator disturbance). Without disturbance, the error stays below 13\,mm
+(Figure~\ref{fig:nominal}). The repeated 15\,N lateral pushes produce error peaks of about 2\,cm that are
+recovered between the pushes (Figure~\ref{fig:push}). After a push the error is purely lateral; the controller
+removes it with a small heading deviation of about $0.03$\,rad at $v \approx 0.1$\,m/s, i.e.\ at a nearly
+constant rate of about 3\,mm/s, which explains the linear decrease of the error. On a slippery floor ($\mu = 0.3$), a steady 3\,N force has
+little effect, whereas the turbulent wind causes a slide of 25\,cm, mostly recovered within about 20\,s,
+followed by smaller deviations of a few centimeters (Figure~\ref{fig:wind}): a gust above the friction threshold produces a large $\dot v_\perp$, outside the
+robustness bound, and the slow return reflects the low gains $\kappa_2/\kappa_1$ and $\Upsilon_i$. In all runs,
+the robot center stays within the $2 \times 2$\,m area.
+
+\begin{table}[ht]
+\centering
+\caption{INH-SMC in the room, figure-eight, 75\,s per run (single runs). Pushes: robot frame, from 15\,s.
+Constant and turbulent forces: world frame, from 10\,s; turbulent gusts redrawn every $\Delta = 0.5$\,s.}
+\label{tab:room}
+\begin{tabular}{llrr}
+\toprule
+Friction & Scenario & RMSE [mm] & Max [mm] \\
+\midrule
+1.0 & nominal & 1.4 & 12.5 \\
+1.0 & lateral pushes (15\,N, 1\,s, every 20\,s) & 4.4 & 21.6 \\
+1.0 & constant force (3\,N) & 1.8 & 13.5 \\
+0.3 & nominal & 8.7 & 31.8 \\
+0.3 & constant force (3\,N) & 2.8 & 14.6 \\
+0.3 & turbulent wind (2\,N mean, 1.5\,N std per axis) & 75.3 & 252.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.9\linewidth]{tracking_nominal.pdf}
+\caption{Nominal tracking of the figure-eight in the $2 \times 2$\,m area (wheel friction 1.0): reference and
+true path (left), position error (right).}
+\label{fig:nominal}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.9\linewidth]{push_lateral.pdf}
+\caption{Repeated lateral pushes of 15\,N during 1\,s (shaded): applied force and position error, compared
+with the nominal run.}
+\label{fig:push}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.9\linewidth]{wind_slippery.pdf}
+\caption{Wind on a slippery floor (wheel friction 0.3): force profiles (top) and position error (bottom).}
+\label{fig:wind}
+\end{figure}
+
+\subsection{Preliminary comparison of the controllers}
+Table~\ref{tab:comparison} summarizes a first campaign run before the room world was built (empty world, larger
+figure-eight of $1.5 \times 3$\,m and 90\,s period, 120\,s per run). Without disturbance the INH-SMC is the
+most accurate controller, with about half the control effort of the FBSMC, which is the trend reported
+in~\cite{rehman2025}. Under combined disturbances (model mismatch, actuator perturbations and delay, sensor
+noise, 15\,N gust), both sliding mode controllers keep the error around 5\,mm, about four times less than the
+Kanayama law. Under a strong 20\,N push, the flatness-based controllers suffer from the singularity at $v = 0$
+and the Kanayama law recovers best.
+
+\begin{table}[ht]
+\centering
+\caption{Preliminary campaign (empty world, earlier figure-eight): RMSE / maximum position error in mm.}
+\label{tab:comparison}
+\begin{tabular}{lccc}
+\toprule
+Scenario & INH-SMC & FBSMC & Kanayama \\
+\midrule
+nominal & 1.0 / 11.6 & 3.3 / 21.0 & 1.6 / 10.5 \\
+combined disturbances & 5.6 / 19.8 & 4.3 / 19.8 & 20.6 / 38.2 \\
+single 20\,N push & 147 / 489 & 35.5 / 278 & 31.9 / 242 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%==========================================================================================
+\section{Discussion and limitations}
+\begin{itemize}
+  \item \textbf{Robustness bound.} With the paper gains, the finite-time guarantee only covers
+        $|\varpi_i| \le 6.7\times10^{-3}$\,m/s$^2$. Matched disturbances of this order (parameter errors, sensor
+        noise) are well rejected; larger ones (yaw-rate steps, slips caused by pushes) are only attenuated.
+        $\Upsilon_2$ should be tuned to the expected disturbance bound, and $\kappa_2$ increased to speed up the
+        convergence of the error.
+  \item \textbf{Singularity at $v = 0$.} Flatness-based laws require $v \neq 0$. A hybrid scheme switching to a
+        kinematic law at low speed, or constraints on $v$ and $\omega$, would remove the spinning observed after
+        strong pushes.
+  \item \textbf{Force model.} Forces are prescribed, not computed from an aerodynamic model, and their effect is
+        governed by the friction model of the simulator. The friction threshold must be identified on the real
+        floor before transferring the scenarios to the real robot.
+  \item \textbf{Statistical validity.} The results are single runs. Conclusions between controllers require
+        repeated runs with several random seeds and the same disturbance realizations.
+\end{itemize}
+
+\section{Conclusion}
+The robust nonlinear controller of~\cite{rehman2025} was reformulated so that its control law matches its
+stability proof, and implemented on the velocity-controlled TurtleBot3 with dynamic extension, singularity
+handling and wheel-speed saturation. Disturbances were modeled at the actuator, sensor and physical levels, and
+their effect on the flat model was made explicit (Proposition~\ref{prop:flat-disturbance}), which links each
+disturbance to the robustness condition of the controller. Simulations confirm millimeter tracking without
+disturbance, good rejection of matched disturbances, and identify the limits of the method under strong
+external forces: the bounded robustness margin of the paper gains and the singularity at zero speed.
+
+%==========================================================================================
+\begin{thebibliography}{9}
+\bibitem{rehman2025}
+I.~U. Rehman, M.~Labbadi, A.~Abadi, L.~L.~Y. Voon,
+\emph{Finite-time control based on differential flatness for wheeled mobile robots with experimental
+validation}, arXiv:2512.20229, 2025.
+
+\bibitem{fliess1995}
+M.~Fliess, J.~L{\'e}vine, P.~Martin, P.~Rouchon,
+\emph{Flatness and defect of non-linear systems: introductory theory and examples},
+International Journal of Control, 61(6):1327--1361, 1995.
+
+\bibitem{kanayama1990}
+Y.~Kanayama, Y.~Kimura, F.~Miyazaki, T.~Noguchi,
+\emph{A stable tracking control method for an autonomous mobile robot},
+Proc. IEEE International Conference on Robotics and Automation, pp.~384--389, 1990.
+
+\bibitem{feng2002}
+Y.~Feng, X.~Yu, Z.~Man,
+\emph{Non-singular terminal sliding mode control of rigid manipulators},
+Automatica, 38(12):2159--2167, 2002.
+
+\bibitem{levant2003}
+A.~Levant,
+\emph{Higher-order sliding modes, differentiation and output-feedback control},
+International Journal of Control, 76(9--10):924--941, 2003.
+
+\bibitem{wang2008}
+D.~Wang, C.~B. Low,
+\emph{Modeling and analysis of skidding and slipping in wheeled mobile robots: control design perspective},
+IEEE Transactions on Robotics, 24(3):676--687, 2008.
+\end{thebibliography}
+
+\end{document}
