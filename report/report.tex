@@ -279,7 +279,19 @@ whereas the lateral slip $v_\perp$ is \emph{unmatched}: it acts in the direction
 
 \subsection{Differential flatness}
 The kinematic model~\eqref{eq:unicycle} is differentially flat with the flat outputs $\Gamma = [x, y]^\top$
-\cite{fliess1995}. Differentiating twice,
+\cite{fliess1995}.\footnote{A system is differentially flat if some of its outputs, the \emph{flat outputs},
+determine all its states and inputs through algebraic functions of these outputs and of a finite number of their
+time derivatives, without integrating any differential equation. For the robot, knowing the position $x(t)$,
+$y(t)$ gives the heading $\theta = \operatorname{atan2}(\dot y, \dot x)$ (the robot always faces the direction in
+which it moves, since it cannot slide sideways), the linear velocity $v = \sqrt{\dot x^2 + \dot y^2}$ and the
+angular velocity $\omega = (\dot x\ddot y - \dot y\ddot x)/(\dot x^2 + \dot y^2)$, see Eq.~\eqref{eq:reference}.
+Planning a reference thus reduces to drawing a curve $x(t), y(t)$, and the controller can be designed on $x$ and
+$y$ only.} Differentiating twice,\footnote{The first derivative, $\dot x = v\cos\theta$, $\dot y = v\sin\theta$,
+contains the linear velocity $v$ but not $\omega$: one derivative is not enough to act on both axes. The second
+derivative, $\ddot x = \dot v\cos\theta - v\omega\sin\theta$, $\ddot y = \dot v\sin\theta + v\omega\cos\theta$,
+contains both $\dot v$ and $\omega$, which gives Eq.~\eqref{eq:flat}. With $[\dot v, \omega]^\top = N^{-1}\nu$, each
+axis behaves as a point mass accelerated independently, $\ddot x = \nu_x$ and $\ddot y = \nu_y$, as long as
+$v \neq 0$ ($\det N = v$): at rest, the robot cannot start moving sideways.}
 \begin{equation}
   \ddot\Gamma = \underbrace{\begin{bmatrix}\cos\theta & -v\sin\theta\\ \sin\theta & v\cos\theta\end{bmatrix}}_{N(\theta, v)}
   \begin{bmatrix}\dot v\\ \omega\end{bmatrix},
