@@ -16,18 +16,27 @@ tracking performance.
 ## Installation
 
 ```bash
-# 1. TurtleBot3 simulation packages (Gazebo models of the robot)
-sudo apt install ros-jazzy-turtlebot3-gazebo
+# Requirements: Ubuntu 24.04 + ROS 2 Jazzy desktop (not Humble, not Gazebo Classic)
+sudo apt install python3-colcon-common-extensions python3-rosdep ros-jazzy-turtlebot3-gazebo
+source /opt/ros/jazzy/setup.bash
 
-# 2. Add this package to a colcon workspace (a symbolic link avoids paths with spaces)
-mkdir -p ~/ros2_ws/src
-ln -s "<path to the repository>/src/tb3_robust_control" ~/ros2_ws/src/tb3_robust_control
+# Clone the repository inside a colcon workspace (path without spaces)
+mkdir -p ~/ros2_ws/src && cd ~/ros2_ws/src
+git clone https://github.com/RassilM/Robust-Nonlinear-Control-of-a-Mobile-Robot.git
 
-# 3. Build
+# Dependencies (run `sudo rosdep init` once per machine if rosdep was never initialized)
 cd ~/ros2_ws
+rosdep update && rosdep install --from-paths src --ignore-src -y
+
+# Build and check
 colcon build --packages-select tb3_robust_control --symlink-install
 source install/setup.bash
+ros2 pkg executables tb3_robust_control
 ```
+
+If the repository already lives elsewhere (for instance in a path with spaces), link **its actual path** instead
+of cloning it again: `ln -s "<repository path>/src/tb3_robust_control" ~/ros2_ws/src/`. A link to a path that
+does not exist on the machine makes colcon report `ignoring unknown package 'tb3_robust_control'`.
 
 ## Quick start
 

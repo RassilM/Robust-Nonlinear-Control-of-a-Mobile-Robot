@@ -97,9 +97,13 @@ Issues found in the paper, to be addressed before implementation:
 ## Simulation (Quick Start)
 
 ```bash
-sudo apt install ros-jazzy-turtlebot3-gazebo
-cd ~/ros2_ws/src && git clone https://github.com/RassilM/Robust-Nonlinear-Control-of-a-Mobile-Robot.git
-cd ~/ros2_ws && colcon build --packages-select tb3_robust_control --symlink-install
+# Ubuntu 24.04 + ROS 2 Jazzy desktop
+sudo apt install python3-colcon-common-extensions python3-rosdep ros-jazzy-turtlebot3-gazebo
+source /opt/ros/jazzy/setup.bash
+mkdir -p ~/ros2_ws/src && cd ~/ros2_ws/src
+git clone https://github.com/RassilM/Robust-Nonlinear-Control-of-a-Mobile-Robot.git
+cd ~/ros2_ws && rosdep update && rosdep install --from-paths src --ignore-src -y
+colcon build --packages-select tb3_robust_control --symlink-install
 source install/setup.bash
 
 ros2 launch tb3_robust_control simulation.launch.py                       # nominal run

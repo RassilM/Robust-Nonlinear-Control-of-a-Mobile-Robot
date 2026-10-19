@@ -7,18 +7,43 @@ analyser les résultats. Pour les explications détaillées, voir [`documentatio
 
 ## 1. Installation (une seule fois)
 
+**Prérequis** : Ubuntu 24.04 avec ROS 2 **Jazzy** (version *desktop*, qui inclut RViz). Le paquet ne fonctionne pas
+avec ROS 2 Humble ni avec Gazebo Classic. Le dépôt GitHub est **privé** : il faut avoir été invité comme
+collaborateur, et utiliser un *Personal Access Token* (ou une clé SSH) pour le cloner.
+
 ```bash
-# Modèles Gazebo du TurtleBot3
-sudo apt install ros-jazzy-turtlebot3-gazebo
+# Outils et modèles du TurtleBot3
+sudo apt update
+sudo apt install python3-colcon-common-extensions python3-rosdep ros-jazzy-turtlebot3-gazebo
 
-# Lien du paquet dans le workspace (évite les espaces du chemin du projet)
+# Environnement ROS 2 dans ce terminal (obligatoire avant rosdep et colcon)
+source /opt/ros/jazzy/setup.bash
+
+# Cloner le dépôt DANS le workspace (chemin sans espaces)
 mkdir -p ~/ros2_ws/src
-ln -s "/home/rassi-m/Robust Nonlinear Control of a Mobile Robot/src/tb3_robust_control" ~/ros2_ws/src/tb3_robust_control
+cd ~/ros2_ws/src
+git clone https://github.com/RassilM/Robust-Nonlinear-Control-of-a-Mobile-Robot.git
 
-# Compilation
+# Installer les dépendances du paquet
 cd ~/ros2_ws
+sudo rosdep init        # seulement la toute première fois sur la machine (sinon : message « already initialized »)
+rosdep update
+rosdep install --from-paths src --ignore-src -y
+
+# Compiler
 colcon build --packages-select tb3_robust_control --symlink-install
+source install/setup.bash
+
+# Vérifier : doit afficher controller_node, disturbance_node, plot_results, run_experiments
+ros2 pkg executables tb3_robust_control
 ```
+
+> Le dépôt est déjà ailleurs sur la machine, par exemple dans un dossier dont le nom contient des espaces ?
+> Ne pas le recloner : créer un lien vers **son propre** chemin, puis compiler comme ci-dessus.
+> ```bash
+> ln -s "<chemin du dépôt>/src/tb3_robust_control" ~/ros2_ws/src/tb3_robust_control
+> ```
+> Vérifier le lien avec `ls ~/ros2_ws/src/tb3_robust_control/package.xml` : la commande doit afficher le fichier.
 
 **Recompiler** seulement si un fichier est **ajouté ou renommé** dans le paquet. Les modifications de fichiers existants
 (code Python, YAML, monde) sont prises en compte directement grâce à `--symlink-install`.
@@ -421,6 +446,11 @@ scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au �
 
 | Problème | Solution |
 |---|---|
+| `ignoring unknown package 'tb3_robust_control'` et `0 packages finished` | colcon ne trouve pas le paquet dans `~/ros2_ws/src`. Le dépôt doit y être cloné (§ 1), ou un lien doit pointer vers le vrai chemin du dépôt **sur cette machine** : `ls ~/ros2_ws/src/*/src/tb3_robust_control/package.xml ~/ros2_ws/src/tb3_robust_control/package.xml` doit trouver le fichier. Supprimer un lien cassé avec `rm ~/ros2_ws/src/tb3_robust_control` (sans `-r`) |
+| `Duplicate package names not supported` | Le paquet est présent deux fois dans `~/ros2_ws/src` (clone **et** lien) : supprimer le lien avec `rm ~/ros2_ws/src/tb3_robust_control` |
+| `colcon: command not found` ou `rosdep: command not found` | `sudo apt install python3-colcon-common-extensions python3-rosdep` |
+| `Package 'tb3_robust_control' not found` au lancement | Sourcer le workspace dans ce terminal : `source ~/ros2_ws/install/setup.bash` (§ 2) |
+| Erreur mentionnant `develop`, `easy_install` ou `--editable` pendant la compilation | Piste probable : un `setuptools` récent installé avec pip, incompatible avec `--symlink-install`. Comparer `python3 -c "import setuptools; print(setuptools.__version__)"` avec la version d'Ubuntu 24.04 (68.x) ; à défaut, compiler sans `--symlink-install` (il faudra alors recompiler après chaque modification) |
 | `world 'room' not found` ou erreur `can't copy ... doesn't exist` à la compilation | Recompiler proprement : `cd ~/ros2_ws && rm -rf build/tb3_robust_control install/tb3_robust_control && colcon build --packages-select tb3_robust_control --symlink-install` |
 | `A tb3_robust_control simulation is already running` | Arrêter l'essai précédent avec Ctrl+C dans son terminal, attendre son arrêt, puis relancer |
 | Le robot apparaît loin de la zone dès le départ, ou des topics sont mélangés | Vérifier qu'un ancien essai lancé avec une ancienne version ne tourne plus. Les nouveaux lancements isolent Gazebo automatiquement |
