@@ -99,7 +99,10 @@ ros2 launch tb3_robust_control simulation.launch.py trajectory:=circle
 ros2 launch tb3_robust_control simulation.launch.py controller:=kanayama
 
 # Loi de Rehman réglée pour revenir vite sur la trajectoire après une perturbation
+# (sans controller:=..., c'est la loi du papier inh_smc, plus lente, qui est utilisée)
 ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned scenario:=push_lateral
+ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned scenario:=wind_gust
+ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned scenario:=wind_constant wheel_friction:=0.3
 
 # Autre durée (en secondes)
 ros2 launch tb3_robust_control simulation.launch.py duration:=75.0
@@ -454,11 +457,25 @@ le tableau des métriques et ne peut pas être tracé comme une trajectoire.
 Par exemple, pour réduire le broutement de la commande de l'INH-SMC, mettre `boundary_layer: 0.005` dans la section
 `gains.inh_smc` de `controllers.yaml`.
 
-Les gains de la loi réglée sont dans `gains.inh_smc_tuned`. Pour un retour encore plus rapide, on peut augmenter
-`upsilon1` (vitesse de réaction) et `k2` (vitesse de disparition de l'erreur), **mais prudemment** : au réglage
-hors ligne, avec un retard de 67 ms et un moteur lent, certaines combinaisons plus fortes rendaient la boucle
-instable (par exemple `upsilon1: 6`, ou `k2: 2` avec `upsilon1: 2`, ou `mu: 0.5`).
-Après chaque modification, vérifier avec le scénario `actuator_disturbance`, le plus exigeant sur ce point.
+Les gains de la loi réglée sont dans `gains.inh_smc_tuned`. **Ne pas augmenter `upsilon1` ou `k2` sans garder
+`nu_max`** : dans Gazebo, la vitesse de rotation du robot ne peut varier qu'à environ 1,2 rad/s² (0,36 rad/s² avec
+`wheel_friction:=0.3`), car les roues patinent. Avec des gains forts et sans borne, le contrôleur demande des
+rotations que le robot ne peut pas suivre, et le robot finit par tourner sur place (c'était le cas d'un premier
+réglage `k1: 1, k2: 1, upsilon1: 2`). Rôle des réglages ajoutés à la loi du papier :
+
+| Paramètre | Rôle |
+|---|---|
+| `nu_max` (m/s²) | limite la correction demandée et gèle l'intégrale tant que la limite est atteinte (anti-windup) |
+| `mu` | poids de la vitesse de l'erreur dans la surface σ : plus grand = plus amorti, le robot ne dépasse pas la trajectoire en revenant (1,14 dans le papier, 3 ici) |
+| `integral_zone` (m) | l'intégrale n'agit que lorsque l'erreur est plus petite que cette valeur : elle corrige les petites erreurs permanentes (vent constant) sans s'emballer pendant un grand écart |
+| `upsilon1` | vitesse de réaction ; hors ligne, avec le modèle de Gazebo, la boucle reste stable jusqu'à 3 avec les autres réglages par défaut |
+
+Augmenter `nu_max` (0,05 ou 0,08) ne raccourcit presque pas le retour hors ligne, mais rend la boucle instable sur
+sol glissant : le retour est limité par le robot lui-même (rotation qui varie d'au plus ~1,2 rad/s², vitesse
+maximale de 0,21 m/s, à peine 0,1 m/s de plus que la référence).
+
+Après chaque modification, vérifier d'abord hors ligne (`python3 -m pytest test/`, qui simule ce comportement de
+Gazebo), puis dans Gazebo avec `sensor_noise`, `push_lateral` et `wind_constant` avec `wheel_friction:=0.3`.
 
 Pas besoin de recompiler pour modifier ces fichiers ; il faut recompiler seulement après avoir **ajouté** un nouveau
 scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au § 4.2).

@@ -22,19 +22,22 @@ tracking_controller:
         upsilon1: 0.04
         upsilon2: 0.02
         boundary_layer: 0.0     # 0 = sign() as in the paper, > 0 = sat(sigma / phi)
-      # Same law, tuned for a fast return to the reference after a disturbance
-      # (k1/k2 = 1 s instead of 30 s, faster reaching). Larger gains became unstable with
-      # a 67 ms delay and a 0.15 s actuator lag during the offline tuning.
+      # Same law, tuned for a fast return to the reference after a disturbance: faster
+      # reaching (upsilon1), more damping (mu) and a correction bounded to what the wheels
+      # can deliver. In Gazebo the yaw rate can only change at ~1.2 rad/s^2 (wheel slip):
+      # without nu_max, high gains make the robot spin in place.
       inh_smc_tuned:
-        k1: 1.0
-        k2: 1.0
+        k1: 3.0
+        k2: 0.2
         phi: 0.95
-        mu: 1.14
+        mu: 3.0                 # 1.14 in the paper: more damping, no overshoot when coming back
         beta: 1.28
-        upsilon1: 2.0
+        upsilon1: 1.0
         upsilon2: 0.02
         boundary_layer: 0.02    # reduces chattering
         v_damping: 0.03         # [m/s] damped inverse of N: no spinning when v crosses 0
+        nu_max: 0.03            # [m/s^2] bound on the correction, integral frozen when reached
+        integral_zone: 0.03     # [m] the integral only acts when the error is below this value
       # Classical flatness-based SMC (comparison method; gains not given in the paper)
       fbsmc:
         lam: 0.5

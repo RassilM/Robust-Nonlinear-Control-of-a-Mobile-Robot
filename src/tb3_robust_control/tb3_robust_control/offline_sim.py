@@ -1,6 +1,13 @@
 """Lightweight closed-loop simulation of a unicycle (no ROS, no Gazebo).
 
 Used by the unit tests and for quick gain tuning before running Gazebo.
+
+`GAZEBO_ACTUATION` reproduces the response of the simulated TurtleBot3 Burger, identified with
+open-loop steps in Gazebo Harmonic (wheel friction 1.0): the linear acceleration is limited to
+1 m/s^2 (DiffDrive plugin), the yaw rate can only change at about 1.2 rad/s^2 (the wheels slip,
+about 0.36 rad/s^2 with wheel_friction 0.3), and while the yaw rate lags behind its command the
+robot also moves along its axis: v_body = v - (L/2) (w_cmd - w_body). Without these limits,
+gains that are unstable in Gazebo look fine offline.
 """
 
 from collections import deque
@@ -29,6 +36,12 @@ class OfflineConfig:
     meas_delay_steps: int = 0      # measurement delay, in control periods
     meas_noise: tuple = (0.0, 0.0, 0.0)           # std of the noise on (x and y, theta, v)
     seed: int = 0
+    yaw_accel_limit: float = 0.0   # max yaw acceleration [rad/s^2] (wheel slip), 0 = none
+    slip_coupling: bool = False    # yaw-rate lag turned into linear motion (Gazebo TurtleBot3)
+
+
+# Response of the Gazebo TurtleBot3 Burger with wheel_friction 1.0 (see the module docstring).
+GAZEBO_ACTUATION = dict(accel_limit=1.0, yaw_accel_limit=1.2, slip_coupling=True)
 
 
 def simulate(controller, trajectory, cfg: OfflineConfig = OfflineConfig()):
@@ -39,7 +52,7 @@ def simulate(controller, trajectory, cfg: OfflineConfig = OfflineConfig()):
     x = ref0.x + cfg.initial_offset[0]
     y = ref0.y + cfg.initial_offset[1]
     th = ref0.theta + cfg.initial_offset[2]
-    v_real, w_real = 0.0, 0.0
+    v_real, w_real, v_body = 0.0, 0.0, 0.0
     controller.reset(ref0)
     rng = random.Random(cfg.seed)
     measurements = deque()
@@ -52,7 +65,7 @@ def simulate(controller, trajectory, cfg: OfflineConfig = OfflineConfig()):
         measurements.append(RobotState(x + rng.gauss(0.0, n_p) if n_p else x,
                                        y + rng.gauss(0.0, n_p) if n_p else y,
                                        th + rng.gauss(0.0, n_th) if n_th else th,
-                                       v_real + rng.gauss(0.0, n_v) if n_v else v_real, w_real))
+                                       v_body + rng.gauss(0.0, n_v) if n_v else v_body, w_real))
         while len(measurements) > cfg.meas_delay_steps + 1:
             measurements.popleft()
         v_cmd, w_cmd = controller.compute(dt, measurements[0], ref)
@@ -65,19 +78,24 @@ def simulate(controller, trajectory, cfg: OfflineConfig = OfflineConfig()):
             dv, dw = cfg.disturbance(tj) if cfg.disturbance else (0.0, 0.0)
             v_target = cfg.gain_v * v_cmd + dv
             w_target = cfg.gain_w * w_cmd + dw
+            v_new, w_new = v_target, w_target
             if cfg.actuator_tau > 0.0:
                 a = h / (cfg.actuator_tau + h)
-                v_target = v_real + a * (v_target - v_real)
-                w_real += a * (w_target - w_real)
-            else:
-                w_real = w_target
+                v_new = v_real + a * (v_target - v_real)
+                w_new = w_real + a * (w_target - w_real)
             if cfg.accel_limit > 0.0:
                 dv_max = cfg.accel_limit * h
-                v_target = max(v_real - dv_max, min(v_real + dv_max, v_target))
-            v_real = v_target
+                v_new = max(v_real - dv_max, min(v_real + dv_max, v_new))
+            if cfg.yaw_accel_limit > 0.0:
+                dw_max = cfg.yaw_accel_limit * h
+                w_new = max(w_real - dw_max, min(w_real + dw_max, w_new))
+            v_real, w_real = v_new, w_new
+            v_body = v_real
+            if cfg.slip_coupling:
+                v_body -= cfg.half_track * (w_target - w_real)
             vx, vy = cfg.drift(tj) if cfg.drift else (0.0, 0.0)
-            x += h * (v_real * math.cos(th) + vx)
-            y += h * (v_real * math.sin(th) + vy)
+            x += h * (v_body * math.cos(th) + vx)
+            y += h * (v_body * math.sin(th) + vy)
             th += h * w_real
     return log
 

@@ -5,7 +5,8 @@ import math
 import pytest
 
 from tb3_robust_control.controllers import make_controller, RobotState, saturate_diamond
-from tb3_robust_control.offline_sim import OfflineConfig, recovery_time, simulate, tracking_metrics
+from tb3_robust_control.offline_sim import (GAZEBO_ACTUATION, OfflineConfig, recovery_time,
+                                            simulate, tracking_metrics)
 from tb3_robust_control.trajectories import make_trajectory, TRAJECTORIES
 
 CONTROLLERS = ['kanayama', 'fbsmc', 'inh_smc', 'inh_smc_tuned']
@@ -79,19 +80,64 @@ def test_robust_to_bounded_matched_disturbance(controller):
     assert metrics['max_error'] < 0.06
 
 
-def _lateral_push(t):
-    """The robot slides at 0.12 m/s along +y during 1 s (a push of about 12 cm)."""
-    return (0.0, 0.12) if 15.0 <= t < 16.0 else (0.0, 0.0)
+def _push(t):
+    """The robot slides at 0.14 m/s during 1 s (a push of about 14 cm)."""
+    return (0.1, 0.1) if 15.0 <= t < 16.0 else (0.0, 0.0)
+
+
+SENSOR_NOISE = (0.005, 0.01, 0.005)    # same as config/scenarios/sensor_noise.yaml
 
 
 def test_tuned_controller_returns_much_faster_after_a_push():
-    cfg = OfflineConfig(duration=75.0, accel_limit=1.0, meas_delay_steps=1,
-                        actuator_tau=0.05, drift=_lateral_push)
+    cfg = OfflineConfig(duration=45.0, meas_delay_steps=1, drift=_push, **GAZEBO_ACTUATION)
     traj = make_trajectory('figure8')
     paper = recovery_time(simulate(make_controller('inh_smc'), traj, cfg), 16.0, 0.01)
     tuned = recovery_time(simulate(make_controller('inh_smc_tuned'), traj, cfg), 16.0, 0.01)
-    assert tuned < 6.0
-    assert tuned < paper / 5.0
+    assert tuned < 5.0
+    assert paper > 20.0
+
+
+def test_tuned_controller_comes_back_quickly_after_a_gust():
+    """A 2 s gust slides the robot by about 30 cm; it must come back without overshooting."""
+    def gust(t):
+        return (0.15, -0.1) if 30.0 <= t < 32.0 else (0.0, 0.0)
+
+    cfg = OfflineConfig(duration=50.0, meas_delay_steps=1, meas_noise=SENSOR_NOISE, drift=gust,
+                        **GAZEBO_ACTUATION)
+    log = simulate(make_controller('inh_smc_tuned'), make_trajectory('figure8'), cfg)
+    assert recovery_time(log, 32.0, 0.01) < 6.0
+    after = [math.hypot(r['x'] - r['ref'].x, r['y'] - r['ref'].y) for r in log if r['t'] >= 36.0]
+    assert max(after) < 0.02      # no overshoot once back on the reference
+
+
+def test_tuned_controller_rejects_a_constant_slide_on_a_slippery_floor():
+    cfg = OfflineConfig(duration=70.0, meas_delay_steps=1, accel_limit=1.0, yaw_accel_limit=0.36,
+                        slip_coupling=True, drift=lambda t: (0.0, 0.012) if t >= 10.0 else (0.0, 0.0))
+    traj = make_trajectory('figure8')
+    paper = tracking_metrics(simulate(make_controller('inh_smc'), traj, cfg), t_start=50.0)
+    tuned = tracking_metrics(simulate(make_controller('inh_smc_tuned'), traj, cfg), t_start=50.0)
+    assert tuned['max_error'] < 0.01
+    assert paper['max_error'] > 0.05
+
+
+@pytest.mark.parametrize('cfg', [
+    dict(meas_noise=SENSOR_NOISE, **GAZEBO_ACTUATION),
+    dict(meas_noise=SENSOR_NOISE, meas_delay_steps=5, **GAZEBO_ACTUATION),
+    dict(meas_noise=SENSOR_NOISE, meas_delay_steps=2, accel_limit=1.0, yaw_accel_limit=0.25,
+         slip_coupling=True),
+    dict(meas_noise=SENSOR_NOISE, meas_delay_steps=3, gain_v=0.86, gain_w=0.86, **GAZEBO_ACTUATION),
+], ids=['noise', 'delay_167ms', 'slippery_floor', 'wrong_wheel_radius'])
+def test_tuned_controller_is_stable_with_the_gazebo_actuation(cfg):
+    log = simulate(make_controller('inh_smc_tuned'), make_trajectory('figure8'),
+                   OfflineConfig(duration=60.0, **cfg))
+    assert tracking_metrics(log)['max_error'] < 0.03
+
+
+def test_high_gains_without_correction_bound_spin_in_place():
+    """Regression: gains that looked fine on an ideal unicycle diverge with the Gazebo actuation."""
+    cfg = OfflineConfig(duration=60.0, meas_noise=SENSOR_NOISE, **GAZEBO_ACTUATION)
+    unbounded = make_controller('inh_smc_tuned', k1=1.0, k2=1.0, upsilon1=2.0, nu_max=0.0)
+    assert tracking_metrics(simulate(unbounded, make_trajectory('figure8'), cfg))['max_error'] > 0.5
 
 
 def test_tuned_controller_is_stable_with_delay_and_actuator_lag():
@@ -99,10 +145,32 @@ def test_tuned_controller_is_stable_with_delay_and_actuator_lag():
         sine = math.sin(2.0 * math.pi * 0.05 * t)
         return 0.02 * sine, 0.2 * sine + (0.3 if 30.0 <= t < 40.0 else 0.0)
 
-    cfg = OfflineConfig(duration=75.0, accel_limit=1.0, meas_delay_steps=3, actuator_tau=0.15,
-                        disturbance=disturbance)
+    cfg = OfflineConfig(duration=75.0, meas_delay_steps=3, actuator_tau=0.15,
+                        disturbance=disturbance, **GAZEBO_ACTUATION)
     log = simulate(make_controller('inh_smc_tuned'), make_trajectory('figure8'), cfg)
     assert tracking_metrics(log, t_start=5.0)['max_error'] < 0.05
+
+
+def test_correction_bound_and_anti_windup():
+    controller = make_controller('inh_smc_tuned')
+    ref = make_trajectory('figure8').sample(10.0)
+    controller.reset(ref)
+    nu = controller._virtual_input(1.0 / 30.0, (0.3, -0.2), (0.0, 0.0), (ref.ax, ref.ay))
+    assert math.hypot(nu[0] - ref.ax, nu[1] - ref.ay) == pytest.approx(controller.nu_max)
+    assert controller.limited
+    integral = list(controller.integral)
+    controller._virtual_input(1.0 / 30.0, (0.3, -0.2), (0.0, 0.0), (ref.ax, ref.ay))
+    assert controller.integral == integral     # frozen while the bound is active
+
+
+def test_integral_only_acts_near_the_reference():
+    controller = make_controller('inh_smc_tuned', nu_max=0.0, integral_zone=0.03)
+    ref = make_trajectory('figure8').sample(10.0)
+    controller.reset(ref)
+    controller._virtual_input(1.0 / 30.0, (0.04, 0.0), (0.0, 0.0), (ref.ax, ref.ay))
+    assert controller.integral == [0.0, 0.0]   # 4 cm: outside the zone
+    controller._virtual_input(1.0 / 30.0, (0.01, 0.0), (0.0, 0.0), (ref.ax, ref.ay))
+    assert controller.integral[0] > 0.0
 
 
 def test_damped_inverse_stays_bounded_at_zero_speed():

@@ -6,8 +6,9 @@ kanayama : Lyapunov-based kinematic tracking law (Kanayama et al., 1990), baseli
 fbsmc    : classical flatness-based sliding mode control (comparison method of the paper).
 inh_smc  : finite-time integral nonlinear hyperplane SMC of Rehman et al. (2025),
            with the control law re-derived so that it matches the paper's Theorem 1.
-inh_smc_tuned : the same law with gains tuned for a fast return to the reference after a
-           disturbance, a boundary layer against chattering and a damped inverse of N.
+inh_smc_tuned : the same law tuned for a fast return to the reference after a disturbance:
+           faster reaching gains, a correction bounded to what the wheels can deliver (with
+           anti-windup of the integral), a boundary layer and a damped inverse of N.
 
 The flatness-based controllers act on the flat outputs (x, y), whose dynamics are
     Gamma_ddot = N(theta, v) [v_dot, w]^T + disturbance,
@@ -183,6 +184,13 @@ class INHSMC(FlatnessController):
 
     The last two terms are exactly the paper's switching term (Eq. 21). |e|^(Phi-1) is
     singular at e = 0, so |e| is lower-bounded by `e_eps`.
+
+    With nu_max > 0 (not in the paper), the norm of the correction nu - dd_ref is limited to
+    nu_max and the integral of the surface is frozen while the limit is active (anti-windup):
+    after a large disturbance the robot comes back with a bounded acceleration instead of
+    requesting yaw rates that the wheels cannot follow. With integral_zone > 0 (not in the
+    paper), the integral is also frozen while the position error exceeds integral_zone: it
+    only compensates small steady errors and does not wind up during a large deviation.
     """
 
     name = 'inh_smc'
@@ -190,7 +198,8 @@ class INHSMC(FlatnessController):
     def __init__(self, k1: float = 3.0, k2: float = 0.1, phi: float = 0.95,
                  mu: float = 1.14, beta: float = 1.28, upsilon1: float = 0.04,
                  upsilon2: float = 0.02, e_eps: float = 1e-4,
-                 boundary_layer: float = 0.0, **kwargs):
+                 boundary_layer: float = 0.0, nu_max: float = 0.0,
+                 integral_zone: float = 0.0, **kwargs):
         super().__init__(**kwargs)
         if not 0.5 < phi < 1.0:
             raise ValueError('phi must lie in (0.5, 1)')
@@ -201,18 +210,25 @@ class INHSMC(FlatnessController):
         self.u1, self.u2 = upsilon1, upsilon2
         self.e_eps = e_eps
         self.boundary_layer = boundary_layer
+        self.nu_max = nu_max
+        self.integral_zone = integral_zone
         self.integral = [0.0, 0.0]
         self.last_sigma = [0.0, 0.0]
+        self.limited = False
 
     def reset(self, ref):
         super().reset(ref)
         self.integral = [0.0, 0.0]
+        self.limited = False
 
     def _virtual_input(self, dt, e, de, dd_ref):
-        nu = []
+        integrate = not self.limited and (self.integral_zone <= 0.0
+                                          or math.hypot(*e) < self.integral_zone)
+        corrections = []
         for i in range(2):
             pow_e = abs(e[i]) ** self.phi * sign(e[i])
-            self.integral[i] += pow_e * dt
+            if integrate:
+                self.integral[i] += pow_e * dt
             s = self.k1 * e[i] + self.k2 * self.integral[i]
             s_dot = self.k1 * de[i] + self.k2 * pow_e
             sigma = s + self.mu * abs(s_dot) ** self.beta * sign(s_dot)
@@ -222,26 +238,36 @@ class INHSMC(FlatnessController):
                           + abs(s_dot) ** (2.0 - self.beta) * sign(s_dot) / (self.mu * self.beta)
                           + self.u1 * sigma
                           + self.u2 * switching(sigma, self.boundary_layer))
-            nu.append(dd_ref[i] - correction / self.k1)
-        return nu
+            corrections.append(-correction / self.k1)
+        norm = math.hypot(*corrections)
+        self.limited = 0.0 < self.nu_max < norm
+        if self.limited:
+            corrections = [c * self.nu_max / norm for c in corrections]
+        return [dd_ref[i] + corrections[i] for i in range(2)]
 
 
 class INHSMCTuned(INHSMC):
-    """INH-SMC with gains tuned for a fast return to the reference (same control law).
+    """INH-SMC tuned for a fast return to the reference after a disturbance (same law).
 
-    With the paper gains, the error decays on the sliding manifold with the time constant
-    k1 / k2 = 30 s and the reaching phase is slow (upsilon1 = 0.04): the robot needs tens of
-    seconds to come back after a push. Here k1 / k2 = 1 s and upsilon1 = 2. Larger gains were
-    found unstable with a 67 ms delay and a 0.15 s actuator lag (offline tuning).
+    With the paper gains the reaching phase is slow (upsilon1 = 0.04): after a large push the
+    robot needs tens of seconds to come back. Here upsilon1 = 1 and k2 = 0.2, with:
+      - nu_max = 0.03 m/s^2: bounded correction with anti-windup. Without it, high gains
+        diverge in Gazebo, where the yaw rate of the TurtleBot3 can only change at about
+        1.2 rad/s^2 (wheel slip): the robot ends up spinning in place;
+      - mu = 3 (1.14 in the paper): more weight on s_dot in the hyperplane sigma, i.e. more
+        damping, so the robot does not overshoot the reference when it comes back;
+      - integral_zone = 0.03 m: the integral only acts near the reference (no windup).
+    With the Gazebo actuation model (offline_sim.GAZEBO_ACTUATION), the loop stays stable up
+    to upsilon1 = 3 with these settings.
     """
 
     name = 'inh_smc_tuned'
 
-    def __init__(self, k1: float = 1.0, k2: float = 1.0, upsilon1: float = 2.0,
-                 upsilon2: float = 0.02, boundary_layer: float = 0.02, v_damping: float = 0.03,
-                 **kwargs):
-        super().__init__(k1=k1, k2=k2, upsilon1=upsilon1, upsilon2=upsilon2,
-                         boundary_layer=boundary_layer, v_damping=v_damping, **kwargs)
+    def __init__(self, k1=3.0, k2=0.2, mu=3.0, upsilon1=1.0, upsilon2=0.02, boundary_layer=0.02,
+                 v_damping=0.03, nu_max=0.03, integral_zone=0.03, **kwargs):
+        super().__init__(k1=k1, k2=k2, mu=mu, upsilon1=upsilon1, upsilon2=upsilon2,
+                         boundary_layer=boundary_layer, v_damping=v_damping, nu_max=nu_max,
+                         integral_zone=integral_zone, **kwargs)
 
 
 CONTROLLERS = {cls.name: cls for cls in (Kanayama, FBSMC, INHSMC, INHSMCTuned)}
