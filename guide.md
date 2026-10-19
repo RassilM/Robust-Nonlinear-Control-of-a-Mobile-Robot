@@ -8,8 +8,22 @@ analyser les résultats. Pour les explications détaillées, voir [`documentatio
 ## 1. Installation (une seule fois)
 
 **Prérequis** : Ubuntu 24.04 avec ROS 2 **Jazzy** (version *desktop*, qui inclut RViz). Le paquet ne fonctionne pas
-avec ROS 2 Humble ni avec Gazebo Classic. Le dépôt GitHub est **privé** : il faut avoir été invité comme
-collaborateur, et utiliser un *Personal Access Token* (ou une clé SSH) pour le cloner.
+avec ROS 2 Humble ni avec Gazebo Classic.
+
+**Accès au dépôt** : le dépôt GitHub est **privé**. Il faut avoir été invité comme collaborateur **et** avoir accepté
+l'invitation, puis s'authentifier avec une **clé SSH** (recommandé) ou un **token classique** avec le droit `repo`.
+Le mot de passe du compte GitHub n'est pas accepté, et un token *fine-grained* ne donne en général pas accès au dépôt
+privé d'un autre compte personnel (erreur 403).
+
+```bash
+# Clé SSH (une fois par machine), puis l'ajouter dans GitHub → Settings → SSH and GPG keys
+ssh-keygen -t ed25519 -C "votre_email"
+cat ~/.ssh/id_ed25519.pub
+ssh -T git@github.com          # doit répondre « Hi <votre compte>! ... »
+```
+
+Avec une clé SSH, cloner avec l'adresse `git@github.com:RassilM/Robust-Nonlinear-Control-of-a-Mobile-Robot.git` au lieu
+de l'adresse `https://` ci-dessous.
 
 ```bash
 # Outils et modèles du TurtleBot3
@@ -455,6 +469,7 @@ scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au �
 
 | Problème | Solution |
 |---|---|
+| `remote: Write access to repository not granted` / erreur `403` au `git clone` | Accès GitHub refusé : demander l'invitation au propriétaire et l'accepter, puis cloner avec une clé SSH ou un token **classique** (droit `repo`), pas avec le mot de passe ni un token *fine-grained* (§ 1). Si Git ne redemande pas d'identifiant, effacer l'ancien : `printf "protocol=https\nhost=github.com\n\n" \| git credential reject` |
 | `ignoring unknown package 'tb3_robust_control'` et `0 packages finished` | colcon ne trouve pas le paquet dans `~/ros2_ws/src`. Le dépôt doit y être cloné (§ 1), ou un lien doit pointer vers le vrai chemin du dépôt **sur cette machine** : `ls ~/ros2_ws/src/*/src/tb3_robust_control/package.xml ~/ros2_ws/src/tb3_robust_control/package.xml` doit trouver le fichier. Supprimer un lien cassé avec `rm ~/ros2_ws/src/tb3_robust_control` (sans `-r`) |
 | `Duplicate package names not supported` | Le paquet est présent deux fois dans `~/ros2_ws/src` (clone **et** lien) : supprimer le lien avec `rm ~/ros2_ws/src/tb3_robust_control` |
 | `colcon: command not found` ou `rosdep: command not found` | `sudo apt install python3-colcon-common-extensions python3-rosdep` |
