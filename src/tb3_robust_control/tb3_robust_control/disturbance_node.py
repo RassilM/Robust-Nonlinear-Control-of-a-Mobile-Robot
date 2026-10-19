@@ -63,6 +63,10 @@ PARAMETERS = {
     'wind.period': 20.0, 'wind.count': 0, 'wind.std': 0.0, 'wind.update_period': 0.5,
 }
 WIND_MODES = ('gust', 'gusts', 'constant', 'turbulent')
+# Gazebo keeps every persistent wrench and resolves each one at every physics step: a turbulent
+# wind sending a new increment every 0.5 s slowed the simulation down to half real time after
+# 100 s. Beyond this number, the wrenches are cleared and the total force is sent again.
+MAX_PERSISTENT_WRENCHES = 5
 
 
 class DisturbanceInjectorNode(Node):
@@ -117,6 +121,8 @@ class DisturbanceInjectorNode(Node):
         self.last_step_time = None
         self.wind_force = (0.0, 0.0)  # force currently applied by Gazebo (world frame)
         self.wind_key = None          # changes when the applied force must be recomputed
+        self.n_persistent = 0         # persistent wrenches currently stored by Gazebo
+        self.pending_force = None     # total force to send once a clear has been processed
         self.robot_yaw = self.p['spawn_yaw']  # true heading for robot-frame forces
         self.timer = self.create_timer(1.0 / self.p['rate'], self._step)
         active = [k for k, v in self.p.items()
@@ -163,7 +169,7 @@ class DisturbanceInjectorNode(Node):
 
         stale = now - self.last_nominal_time > self.p['cmd_timeout']
         if stale:   # controller stopped (end of run): stop the robot, no disturbance
-            if self.wind_force != (0.0, 0.0):
+            if self.wind_force != (0.0, 0.0) or self.pending_force is not None:
                 self._clear_wind()
             self._publish_wind()
             self.queue.clear()
@@ -216,12 +222,11 @@ class DisturbanceInjectorNode(Node):
         a = self.p
         active, key = self._wind_segment(t)
         if not active:
-            if self.wind_force != (0.0, 0.0):
+            if self.wind_force != (0.0, 0.0) or self.pending_force is not None:
                 self._clear_wind()
                 self.get_logger().info('External force OFF')
             self.wind_key = None
         elif key != self.wind_key:
-            self.wind_key = key
             fx, fy = float(a['wind.force_x']), float(a['wind.force_y'])
             if a['wind.mode'] == 'turbulent':
                 fx += self._noise(a['wind.std'])
@@ -229,13 +234,22 @@ class DisturbanceInjectorNode(Node):
             if a['wind.frame'] == 'robot':
                 c, s = math.cos(self.robot_yaw), math.sin(self.robot_yaw)
                 fx, fy = c * fx - s * fy, s * fx + c * fy
-            # Gazebo adds up persistent wrenches: send the difference with the current force
-            was_off = self.wind_force == (0.0, 0.0)
-            self._send_wrench(fx - self.wind_force[0], fy - self.wind_force[1])
-            self.wind_force = (fx, fy)
+            was_off = self.wind_force == (0.0, 0.0) and self.pending_force is None
+            if self.n_persistent >= MAX_PERSISTENT_WRENCHES:
+                # Clear now and send the total force at the next step, after the clear
+                self._clear_wind()
+                self.pending_force = (fx, fy)
+            else:
+                # Gazebo adds up persistent wrenches: send the difference with the current force
+                self._send_wrench(fx - self.wind_force[0], fy - self.wind_force[1])
+                self.wind_force = (fx, fy)
+            self.wind_key = key
             if was_off:
                 self.get_logger().info(
                     f"External force ON ({a['wind.mode']}): F=({fx:.1f}, {fy:.1f}) N in the world frame")
+        elif self.pending_force is not None:
+            self._send_wrench(*self.pending_force)
+            self.wind_force, self.pending_force = self.pending_force, None
         self._publish_wind()
 
     def _send_wrench(self, fx, fy):
@@ -245,6 +259,7 @@ class DisturbanceInjectorNode(Node):
         msg.entity.type = Entity.MODEL
         msg.wrench.force.x, msg.wrench.force.y = float(fx), float(fy)
         self.wrench_pub.publish(msg)
+        self.n_persistent += 1
 
     def _clear_wind(self):
         """Remove every persistent force applied to the robot."""
@@ -254,6 +269,8 @@ class DisturbanceInjectorNode(Node):
         self.clear_pub.publish(msg)
         self.wind_force = (0.0, 0.0)
         self.wind_key = None
+        self.n_persistent = 0
+        self.pending_force = None
 
     def _publish_wind(self):
         out = WrenchStamped()

@@ -35,6 +35,8 @@ class InjectorHarness(DisturbanceInjectorNode):
         self.rng = np.random.default_rng(self.p['seed'])
         self.wind_force = (0.0, 0.0)
         self.wind_key = None
+        self.n_persistent = 0
+        self.pending_force = None
         self.robot_yaw = 0.0
         self.t0 = 0.0
         self.time = 0.0
@@ -126,6 +128,24 @@ def test_turbulence_held_until_next_interval_and_reproducible():
     assert len(a.wrench_pub.messages) == 3
     assert sum(m.wrench.force.x for m in a.wrench_pub.messages) == pytest.approx(a.wind_force[0])
     assert sum(m.wrench.force.y for m in a.wrench_pub.messages) == pytest.approx(a.wind_force[1])
+
+
+def test_turbulence_keeps_few_persistent_wrenches_in_gazebo():
+    node = InjectorHarness(**{'wind.mode': 'turbulent', 'wind.duration': 0.0, 'wind.std': 1.5,
+                              'wind.force_y': 2.0, 'wind.update_period': 0.5})
+    sent = []      # wrenches stored by Gazebo since the last clear
+    for k in range(400):     # 40 s, one update every 0.1 s
+        n_clear = len(node.clear_pub.messages)
+        n_wrench = len(node.wrench_pub.messages)
+        node._update_wind(10.0 + 0.1 * k)
+        if len(node.clear_pub.messages) > n_clear:
+            sent = []
+        sent += node.wrench_pub.messages[n_wrench:]
+        assert len(sent) <= disturbance_module.MAX_PERSISTENT_WRENCHES
+        if node.pending_force is None:   # total stored force == force reported to the logs
+            assert sum(m.wrench.force.x for m in sent) == pytest.approx(node.wind_force[0])
+            assert sum(m.wrench.force.y for m in sent) == pytest.approx(node.wind_force[1])
+    assert len(node.clear_pub.messages) > 5
 
 
 def test_command_timeout_clears_force_and_resumption_reapplies_it():
