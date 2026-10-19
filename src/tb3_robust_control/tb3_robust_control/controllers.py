@@ -6,6 +6,8 @@ kanayama : Lyapunov-based kinematic tracking law (Kanayama et al., 1990), baseli
 fbsmc    : classical flatness-based sliding mode control (comparison method of the paper).
 inh_smc  : finite-time integral nonlinear hyperplane SMC of Rehman et al. (2025),
            with the control law re-derived so that it matches the paper's Theorem 1.
+inh_smc_tuned : the same law with gains tuned for a fast return to the reference after a
+           disturbance, a boundary layer against chattering and a damped inverse of N.
 
 The flatness-based controllers act on the flat outputs (x, y), whose dynamics are
     Gamma_ddot = N(theta, v) [v_dot, w]^T + disturbance,
@@ -98,13 +100,20 @@ class Kanayama(Controller):
 
 
 class FlatnessController(Controller):
-    """Shared machinery: N^-1 mapping, dynamic extension and anti-windup."""
+    """Shared machinery: N^-1 mapping, dynamic extension and anti-windup.
+
+    The angular velocity is w = lat / v, with lat = -sin(theta) nu_x + cos(theta) nu_y.
+    Near v = 0 (singularity of N), either |v| is lower-bounded by `v_min` (v_damping = 0,
+    as in the paper) or the damped inverse w = lat v / (v^2 + v_damping^2) is used, which
+    stays bounded by |lat| / (2 v_damping) and avoids spinning when the robot crosses v = 0.
+    """
 
     def __init__(self, v_min: float = 0.02, v_limit: float = 0.22,
-                 use_measured_velocity: bool = True):
+                 use_measured_velocity: bool = True, v_damping: float = 0.0):
         self.v_min = v_min
         self.v_limit = v_limit
         self.use_measured_velocity = use_measured_velocity
+        self.v_damping = v_damping
         self.v_state = 0.0
 
     def reset(self, ref):
@@ -122,10 +131,14 @@ class FlatnessController(Controller):
         nu_x, nu_y = self._virtual_input(dt, e, de, (ref.ax, ref.ay))
 
         v_dot = c * nu_x + s * nu_y
-        v_den = self.v_state
-        if abs(v_den) < self.v_min:
-            v_den = self.v_min if v_den >= 0.0 else -self.v_min
-        w = (-s * nu_x + c * nu_y) / v_den
+        lateral = -s * nu_x + c * nu_y
+        if self.v_damping > 0.0:
+            w = lateral * self.v_state / (self.v_state ** 2 + self.v_damping ** 2)
+        else:
+            v_den = self.v_state
+            if abs(v_den) < self.v_min:
+                v_den = self.v_min if v_den >= 0.0 else -self.v_min
+            w = lateral / v_den
 
         self.v_state = max(-self.v_limit, min(self.v_limit, self.v_state + v_dot * dt))
         return self.v_state, w
@@ -213,7 +226,25 @@ class INHSMC(FlatnessController):
         return nu
 
 
-CONTROLLERS = {cls.name: cls for cls in (Kanayama, FBSMC, INHSMC)}
+class INHSMCTuned(INHSMC):
+    """INH-SMC with gains tuned for a fast return to the reference (same control law).
+
+    With the paper gains, the error decays on the sliding manifold with the time constant
+    k1 / k2 = 30 s and the reaching phase is slow (upsilon1 = 0.04): the robot needs tens of
+    seconds to come back after a push. Here k1 / k2 = 1 s and upsilon1 = 2. Larger gains were
+    found unstable with a 67 ms delay and a 0.15 s actuator lag (offline tuning).
+    """
+
+    name = 'inh_smc_tuned'
+
+    def __init__(self, k1: float = 1.0, k2: float = 1.0, upsilon1: float = 2.0,
+                 upsilon2: float = 0.02, boundary_layer: float = 0.02, v_damping: float = 0.03,
+                 **kwargs):
+        super().__init__(k1=k1, k2=k2, upsilon1=upsilon1, upsilon2=upsilon2,
+                         boundary_layer=boundary_layer, v_damping=v_damping, **kwargs)
+
+
+CONTROLLERS = {cls.name: cls for cls in (Kanayama, FBSMC, INHSMC, INHSMCTuned)}
 
 
 def make_controller(name: str, **params) -> Controller:

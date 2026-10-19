@@ -4,11 +4,11 @@ import math
 
 import pytest
 
-from tb3_robust_control.controllers import make_controller, saturate_diamond
-from tb3_robust_control.offline_sim import OfflineConfig, simulate, tracking_metrics
+from tb3_robust_control.controllers import make_controller, RobotState, saturate_diamond
+from tb3_robust_control.offline_sim import OfflineConfig, recovery_time, simulate, tracking_metrics
 from tb3_robust_control.trajectories import make_trajectory, TRAJECTORIES
 
-CONTROLLERS = ['kanayama', 'fbsmc', 'inh_smc']
+CONTROLLERS = ['kanayama', 'fbsmc', 'inh_smc', 'inh_smc_tuned']
 
 
 @pytest.mark.parametrize('name', sorted(TRAJECTORIES))
@@ -67,7 +67,7 @@ def test_converges_from_initial_offset(controller):
     assert math.hypot(final['x'] - final['ref'].x, final['y'] - final['ref'].y) < 0.02
 
 
-@pytest.mark.parametrize('controller', ['fbsmc', 'inh_smc'])
+@pytest.mark.parametrize('controller', ['fbsmc', 'inh_smc', 'inh_smc_tuned'])
 def test_robust_to_bounded_matched_disturbance(controller):
     def disturbance(t):
         return 0.03 * math.sin(0.5 * t), 0.2 * math.sin(0.3 * t)
@@ -77,3 +77,44 @@ def test_robust_to_bounded_matched_disturbance(controller):
     metrics = tracking_metrics(simulate(make_controller(controller),
                                         make_trajectory('figure8'), cfg), t_start=30.0)
     assert metrics['max_error'] < 0.06
+
+
+def _lateral_push(t):
+    """The robot slides at 0.12 m/s along +y during 1 s (a push of about 12 cm)."""
+    return (0.0, 0.12) if 15.0 <= t < 16.0 else (0.0, 0.0)
+
+
+def test_tuned_controller_returns_much_faster_after_a_push():
+    cfg = OfflineConfig(duration=75.0, accel_limit=1.0, meas_delay_steps=1,
+                        actuator_tau=0.05, drift=_lateral_push)
+    traj = make_trajectory('figure8')
+    paper = recovery_time(simulate(make_controller('inh_smc'), traj, cfg), 16.0, 0.01)
+    tuned = recovery_time(simulate(make_controller('inh_smc_tuned'), traj, cfg), 16.0, 0.01)
+    assert tuned < 6.0
+    assert tuned < paper / 5.0
+
+
+def test_tuned_controller_is_stable_with_delay_and_actuator_lag():
+    def disturbance(t):
+        sine = math.sin(2.0 * math.pi * 0.05 * t)
+        return 0.02 * sine, 0.2 * sine + (0.3 if 30.0 <= t < 40.0 else 0.0)
+
+    cfg = OfflineConfig(duration=75.0, accel_limit=1.0, meas_delay_steps=3, actuator_tau=0.15,
+                        disturbance=disturbance)
+    log = simulate(make_controller('inh_smc_tuned'), make_trajectory('figure8'), cfg)
+    assert tracking_metrics(log, t_start=5.0)['max_error'] < 0.05
+
+
+def test_damped_inverse_stays_bounded_at_zero_speed():
+    controller = make_controller('inh_smc_tuned')
+    ref = make_trajectory('figure8').sample(10.0)
+    controller.reset(ref)
+    controller.v_state = 0.0
+    _, w = controller.compute(1.0 / 30.0, RobotState(ref.x + 0.05, ref.y - 0.05, ref.theta, 0.0), ref)
+    assert math.isfinite(w)
+    assert w == 0.0        # damped inverse: lat * v / (v^2 + eps^2) with v = 0
+
+
+def test_recovery_time():
+    log = simulate(make_controller('inh_smc'), make_trajectory('circle'), OfflineConfig(duration=10.0))
+    assert recovery_time(log, 2.0, 0.01) == 0.0

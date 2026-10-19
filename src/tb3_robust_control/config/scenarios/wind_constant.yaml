@@ -10,4 +10,4 @@ disturbance_injector:
     wind.start: 10.0      # [s]
     wind.duration: 0.0    # [s] 0 = until the end of the run
     wind.force_x: 0.0     # [N]
-    wind.force_y: 3.0     # [N]
+    wind.force_y: 5.0     # [N]

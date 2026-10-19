@@ -81,8 +81,11 @@ La vue de dessus reste disponible dans le panneau **Views**, sous le nom **Top v
 # Autre trajectoire : figure8 (défaut) | circle | lissajous
 ros2 launch tb3_robust_control simulation.launch.py trajectory:=circle
 
-# Autre loi de commande : inh_smc (défaut, Rehman 2025) | fbsmc | kanayama
+# Autre loi de commande : inh_smc (défaut, Rehman 2025) | inh_smc_tuned | fbsmc | kanayama
 ros2 launch tb3_robust_control simulation.launch.py controller:=kanayama
+
+# Loi de Rehman réglée pour revenir vite sur la trajectoire après une perturbation
+ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned scenario:=push_lateral
 
 # Autre durée (en secondes)
 ros2 launch tb3_robust_control simulation.launch.py duration:=75.0
@@ -436,6 +439,12 @@ le tableau des métriques et ne peut pas être tracé comme une trajectoire.
 
 Par exemple, pour réduire le broutement de la commande de l'INH-SMC, mettre `boundary_layer: 0.005` dans la section
 `gains.inh_smc` de `controllers.yaml`.
+
+Les gains de la loi réglée sont dans `gains.inh_smc_tuned`. Pour un retour encore plus rapide, on peut augmenter
+`upsilon1` (vitesse de réaction) et `k2` (vitesse de disparition de l'erreur), **mais prudemment** : au réglage
+hors ligne, avec un retard de 67 ms et un moteur lent, certaines combinaisons plus fortes rendaient la boucle
+instable (par exemple `upsilon1: 6`, ou `k2: 2` avec `upsilon1: 2`, ou `mu: 0.5`).
+Après chaque modification, vérifier avec le scénario `actuator_disturbance`, le plus exigeant sur ce point.
 
 Pas besoin de recompiler pour modifier ces fichiers ; il faut recompiler seulement après avoir **ajouté** un nouveau
 scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au § 4.2).

@@ -67,7 +67,7 @@ Use `--save report.png --no-show` to export without a window, or pass CSV files 
 
 | Argument | Default | Values |
 |---|---|---|
-| `controller` | `inh_smc` | `inh_smc` (Rehman et al. 2025), `fbsmc` (classical flatness-based SMC), `kanayama` (baseline) |
+| `controller` | `inh_smc` | `inh_smc` (Rehman et al. 2025, paper gains), `inh_smc_tuned` (same law, fast return after a disturbance), `fbsmc` (classical flatness-based SMC), `kanayama` (baseline) |
 | `trajectory` | `figure8` | `figure8`, `circle`, `lissajous` (centered on the robot area, see below) |
 | `world` | `room` | `room` (furnished bedroom), `empty` (floor grid only) or a path to an SDF world named `rnc_world` |
 | `scenario` | `nominal` | a file of `config/scenarios/` (without `.yaml`) or a path to your own YAML |
@@ -211,6 +211,13 @@ Computed on the **true** pose (Gazebo) over the whole run, as in Table 1 of the 
   then $`[\dot{v}, \omega]^\top = N^{-1}(\theta, v)\,\nu`$ and $`v = \int \dot{v}\,dt`$. Default gains = paper gains.
   With `sign()` at 30 Hz, ω chatters by about ±0.1 rad/s; `boundary_layer: 0.005` in `config/controllers.yaml`
   divides the total variation of ω by ~3 with almost no loss of accuracy.
+- **`inh_smc_tuned`**: the same control law with gains tuned for a fast return to the reference after a
+  disturbance. With the paper gains the error decays with the time constant $`\kappa_1/\kappa_2 = 30`$ s and the
+  reaching phase is slow ($`\Upsilon_1 = 0.04`$); here $`\kappa_1 = \kappa_2 = 1`$ (1 s), $`\Upsilon_1 = 2`$, plus a
+  boundary layer ($`\phi = 0.02`$) and a damped inverse of $`N`$ near $`v = 0`$,
+  $`\omega = \ell\, v / (v^2 + \varepsilon^2)`$ with $`\varepsilon = 0.03`$ m/s, which avoids spinning when the robot
+  has to stop or reverse. Gains were chosen offline (unicycle with delay, actuator lag, slips and noise); stronger
+  gains became unstable with a 67 ms delay and a 0.15 s actuator lag.
 - **`fbsmc`**: classical SMC on the flat outputs, $`s = \dot{e} + \lambda e`$,
   $`\nu = \ddot{\Gamma}_d - \lambda \dot{e} - k_1 s - k_2 \text{sign}(s)`$ (the paper does not give its gains).
 - **`kanayama`**: Lyapunov-based kinematic law (Kanayama et al., 1990), baseline.

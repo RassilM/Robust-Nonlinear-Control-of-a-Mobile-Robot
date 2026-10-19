@@ -27,7 +27,8 @@ from tb3_robust_control.trajectories import make_trajectory
 import yaml
 
 ARGUMENTS = [
-    ('controller', 'inh_smc', 'inh_smc (Rehman et al. 2025) | fbsmc | kanayama'),
+    ('controller', 'inh_smc', 'inh_smc (Rehman et al. 2025, paper gains) | inh_smc_tuned (fast return '
+     'after a disturbance) | fbsmc | kanayama'),
     ('trajectory', 'figure8', 'figure8 | circle | lissajous'),
     ('world', 'room', 'room (furnished bedroom with a free 2 m x 2 m robot area) | empty | path to an SDF '
      'world named rnc_world'),
