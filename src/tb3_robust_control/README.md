@@ -2,7 +2,7 @@
 
 ROS 2 Jazzy package to simulate robust nonlinear **trajectory tracking** of a **TurtleBot3 Burger** in a
 furnished bedroom (free 2 m × 2 m robot area) in Gazebo, inject **noise and disturbances**, and measure the
-tracking performance.
+tracking performance; the same controllers run on the [real robot](#real-robot).
 
 ```
  trajectory ──► controller_node ──/cmd_vel_nominal──► disturbance_node ──/cmd_vel──────────► Gazebo
@@ -251,6 +251,39 @@ Computed on the **true** pose (Gazebo) over the whole run, as in Table 1 of the 
 
 All commands are saturated in the wheel-speed diamond $`|v| + \frac{L}{2}|\omega| \le 0.211`$ m/s (Burger firmware,
 61 rpm), which keeps the path curvature; the flatness controllers use the saturated v (anti-windup).
+
+## Real robot
+
+The same controllers run on the real TurtleBot3 Burger (ROS 2 Jazzy on the robot, same network and
+`ROS_DOMAIN_ID` as the PC). Step-by-step commands (French): [guide § 9](../../guide.md#9-robot-réel-turtlebot3).
+
+```
+ PC: controller_node ──► disturbance_node ──/cmd_vel_watchdog──► robot: cmd_vel_watchdog.py ──/cmd_vel──► turtlebot3_node
+            ▲                    │ (actuator / sensor injection)        (zero velocity after 0.3 s
+            └── /odom_measured ◄─┘◄──────────────────── /odom ◄──────── without command)
+```
+
+```bash
+# On the robot: driver + velocity watchdog (copy robot/cmd_vel_watchdog.py to the robot first)
+ros2 launch turtlebot3_bringup robot.launch.py
+python3 cmd_vel_watchdog.py
+# On the PC: identify the actuation, check the controllers offline, then track
+ros2 run tb3_robust_control identify_robot
+ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
+```
+
+- **Pose**: wheel odometry and IMU (`/odom`), anchored so that the reference starts at the pose where the robot
+  stands. Odometry does not see the robot slide: pushes and wind are neither measured nor corrected without an
+  external pose measurement. The scenarios with a Gazebo force are refused; software disturbances work as in
+  simulation.
+- **`identify_robot`**: open-loop steps (turns on the spot up to 2 rad/s, ±20 cm forward/backward), then a fit of
+  delay, first-order lag, acceleration limit and gain on each channel, and an offline simulation of `inh_smc` and
+  `inh_smc_tuned` with this actuation (`offline_sim`, with the odometry rate). A controller reported unstable must
+  not be run on the robot. `--analyze <csv>` re-runs the analysis.
+- **Safety**: stop when the tracking error exceeds 0.3 m, when the robot leaves the area by more than 0.2 m or
+  when the odometry is lost for 0.5 s (`controller_node` parameters `safety.*`, off in simulation); zero velocity on
+  Ctrl+C; on the robot, `cmd_vel_watchdog.py` stops the robot when the PC commands stop for 0.3 s (the TurtleBot3
+  firmware keeps the last velocity while the robot driver runs).
 
 ## Tests
 

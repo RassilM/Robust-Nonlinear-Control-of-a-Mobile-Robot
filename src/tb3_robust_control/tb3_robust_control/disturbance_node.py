@@ -16,6 +16,9 @@ Sensor side (what the controller sees): the pose comes from the true pose of the
 (`feedback: ground_truth`, like a motion capture system) or from the wheel odometry
 (`feedback: odom`, which drifts like on the real robot), plus Gaussian noise on x, y, yaw,
 v, w, a constant position bias and a yaw drift growing linearly in time.
+With `anchor_odom: true` (real robot), the first odometry pose is taken as the spawn pose,
+i.e. the start of the reference: the run starts wherever the robot has been placed.
+With `publish_world_tf: true`, the node publishes the static transform world -> odom.
 Physical: a horizontal force applied to the robot body by Gazebo (`wind.*` parameters):
     mode gust      one push of `force` during `duration` from `start`
     mode gusts     a push of `duration` every `period` seconds (`count` pushes, 0 = until the end)
@@ -28,15 +31,18 @@ e.g. force_y > 0 = push from the right side towards the left of the robot).
 
 from collections import deque
 import math
+import signal
 
-from geometry_msgs.msg import TwistStamped, WrenchStamped
+from geometry_msgs.msg import TransformStamped, TwistStamped, WrenchStamped
 from nav_msgs.msg import Odometry
 import numpy as np
 from rcl_interfaces.msg import ParameterDescriptor
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
 from ros_gz_interfaces.msg import Entity, EntityWrench
+from tf2_ros import StaticTransformBroadcaster
 
 from .controller_node import yaw_from_quaternion
 
@@ -46,6 +52,9 @@ PARAMETERS = {
     'rate': 100.0,
     'cmd_timeout': 0.5,
     'spawn_x': 0.0, 'spawn_y': 0.0, 'spawn_yaw': 0.0,
+    'anchor_odom': False,
+    'cmd_out_topic': '/cmd_vel',
+    'publish_world_tf': False,
     'world_name': 'rnc_world',
     'robot_name': 'burger',
     'actuator.gain_v': 1.0, 'actuator.gain_w': 1.0,
@@ -93,7 +102,7 @@ class DisturbanceInjectorNode(Node):
         if not isinstance(count, int) or isinstance(count, bool) or count < 0:
             raise ValueError('wind.count must be a non-negative integer')
 
-        self.cmd_pub = self.create_publisher(TwistStamped, '/cmd_vel', 10)
+        self.cmd_pub = self.create_publisher(TwistStamped, self.p['cmd_out_topic'], 10)
         self.odom_pub = self.create_publisher(Odometry, '/odom_measured', 10)
         self.wind_pub = self.create_publisher(WrenchStamped, '/disturbance/wind', 10)
         world = self.p['world_name']
@@ -124,6 +133,10 @@ class DisturbanceInjectorNode(Node):
         self.n_persistent = 0         # persistent wrenches currently stored by Gazebo
         self.pending_force = None     # total force to send once a clear has been processed
         self.robot_yaw = self.p['spawn_yaw']  # true heading for robot-frame forces
+        self.odom_origin = None       # first odometry pose (anchor_odom)
+        self.static_tf = StaticTransformBroadcaster(self) if self.p['publish_world_tf'] else None
+        if self.static_tf and not self.p['anchor_odom']:
+            self._publish_world_tf((0.0, 0.0, 0.0))
         self.timer = self.create_timer(1.0 / self.p['rate'], self._step)
         active = [k for k, v in self.p.items()
                   if k.split('.')[0] in ('actuator', 'sensor', 'wind')
@@ -139,6 +152,10 @@ class DisturbanceInjectorNode(Node):
         now = self._now()
         if self.t0 is None:
             self.t0 = now
+            if self.cmd_pub.get_subscription_count() == 0:
+                self.get_logger().warn(
+                    f"Nobody receives the commands on {self.p['cmd_out_topic']}: on the real "
+                    'robot, start the watchdog (cmd_vel_watchdog.py) next to the bringup.')
         self.nominal = (msg.twist.linear.x, msg.twist.angular.z)
         self.last_nominal_time = now
 
@@ -293,11 +310,21 @@ class DisturbanceInjectorNode(Node):
         t = 0.0 if self.t0 is None else self._now() - self.t0
         x0, y0, yaw0 = (0.0, 0.0, 0.0) if in_world_frame else (
             a['spawn_x'], a['spawn_y'], a['spawn_yaw'])
-        c, s = math.cos(yaw0), math.sin(yaw0)
         px, py = msg.pose.pose.position.x, msg.pose.pose.position.y
+        pyaw = yaw_from_quaternion(msg.pose.pose.orientation)
+        if not in_world_frame and a['anchor_odom']:
+            if self.odom_origin is None:
+                self.odom_origin = (px, py, pyaw)
+                self.get_logger().info(
+                    f'Odometry anchored: robot pose ({px:.3f}, {py:.3f}, {pyaw:.3f}) in odom = '
+                    f"start of the reference ({x0:.3f}, {y0:.3f}, {yaw0:.3f}) in world")
+                if self.static_tf:
+                    self._publish_world_tf(self.odom_origin)
+            px, py, pyaw = relative_pose(self.odom_origin, (px, py, pyaw))
+        c, s = math.cos(yaw0), math.sin(yaw0)
         x = x0 + c * px - s * py + a['sensor.pos_bias_x']
         y = y0 + s * px + c * py + a['sensor.pos_bias_y']
-        yaw = yaw0 + yaw_from_quaternion(msg.pose.pose.orientation)
+        yaw = yaw0 + pyaw
         if in_world_frame:
             self._on_true_pose(msg)
         yaw += a['sensor.yaw_drift_rate'] * t
@@ -320,9 +347,50 @@ class DisturbanceInjectorNode(Node):
         out.twist.twist.linear.x, out.twist.twist.angular.z = v, w
         self.odom_pub.publish(out)
 
+    def _publish_world_tf(self, origin):
+        """Static transform world -> odom: the odometry pose `origin` is the spawn pose."""
+        a = self.p
+        ox, oy, oyaw = origin
+        yaw = a['spawn_yaw'] - oyaw
+        c, s = math.cos(yaw), math.sin(yaw)
+        msg = TransformStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id, msg.child_frame_id = 'world', 'odom'
+        msg.transform.translation.x = a['spawn_x'] - (c * ox - s * oy)
+        msg.transform.translation.y = a['spawn_y'] - (s * ox + c * oy)
+        msg.transform.rotation.z = math.sin(yaw / 2.0)
+        msg.transform.rotation.w = math.cos(yaw / 2.0)
+        self.static_tf.sendTransform(msg)
+
+    def stop_robot(self):
+        """Send zero velocity a few times (end of the program, real robot safety)."""
+        for _ in range(3):
+            self._publish_cmd(0.0, 0.0)
+
+
+def relative_pose(origin, pose):
+    """Pose expressed in the frame of the pose `origin` (x, y, yaw)."""
+    ox, oy, oyaw = origin
+    x, y, yaw = pose
+    c, s = math.cos(oyaw), math.sin(oyaw)
+    dx, dy = x - ox, y - oy
+    return c * dx + s * dy, -s * dx + c * dy, math.atan2(math.sin(yaw - oyaw), math.cos(yaw - oyaw))
+
+
+def interrupt_on_signals():
+    """Raise KeyboardInterrupt on SIGINT and SIGTERM, even when the process was started with
+    SIGINT ignored (background job): the robot must always receive the final zero velocity."""
+    def handler(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGINT, handler)
+    signal.signal(signal.SIGTERM, handler)
+
 
 def main(args=None):
-    rclpy.init(args=args)
+    # Ctrl+C is handled here (not by rclpy) so that the context is still valid when the
+    # zero velocity command is sent to the robot.
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    interrupt_on_signals()
     node = DisturbanceInjectorNode()
     try:
         rclpy.spin(node)
@@ -334,11 +402,15 @@ def main(args=None):
         if rclpy.ok():
             raise
     finally:
-        if node.wind_force != (0.0, 0.0):
-            try:
+        # Ctrl+C reaches the node twice (terminal and launch): ignore the second one
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        try:
+            node.stop_robot()
+            if node.wind_force != (0.0, 0.0):
                 node._clear_wind()
-            except Exception:   # context already shut down
-                pass
+        except Exception:   # context already shut down
+            pass
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

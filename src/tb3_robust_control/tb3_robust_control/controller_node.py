@@ -11,6 +11,9 @@ Publishes
     /tracking/zone (visualization_msgs/Marker): outline of the robot area (RViz)
     /tracking/error     (geometry_msgs/Vector3Stamped) e_x, e_y, e_theta (true pose)
 At the end of the run, writes <log_dir>/<run_name>.csv and .json and prints the metrics.
+Safety (real robot): the run stops early when the tracking error exceeds `safety.max_error`,
+when the robot leaves the robot area by more than `safety.zone_margin`, or when no odometry has
+been received for `safety.odom_timeout` seconds (Wi-Fi loss). All three are off by default.
 """
 
 import csv
@@ -18,6 +21,7 @@ from datetime import datetime
 import json
 import math
 import os
+import signal
 import subprocess
 import sys
 
@@ -78,6 +82,9 @@ class TrackingControllerNode(Node):
         self.log_path = os.path.join(log_dir, run_name)
 
         self.zone = (p('zone.center_x', 0.0), p('zone.center_y', 0.0), p('zone.size', 2.0))
+        self.safety_max_error = p('safety.max_error', 0.0)       # [m], 0 = off
+        self.safety_zone_margin = p('safety.zone_margin', -1.0)  # [m], < 0 = off
+        self.safety_odom_timeout = p('safety.odom_timeout', 0.0)  # [s], 0 = off
         traj_params = {k: p(f'trajectory_params.{self.trajectory_name}.{k}', 0.0)
                        for k in ('period', 'radius', 'amplitude_x', 'amplitude_y')}
         self.trajectory = make_trajectory(self.trajectory_name, center_x=self.zone[0],
@@ -108,6 +115,7 @@ class TrackingControllerNode(Node):
         self.applied = (0.0, 0.0)
         self.wind = (0.0, 0.0)
         self.first_odom_time = None
+        self.last_odom_time = None
         self.t0 = None
         self.t_prev = None
         self.rows = []
@@ -157,8 +165,9 @@ class TrackingControllerNode(Node):
     # ---------------------------------------------------------------- callbacks
     def _on_odom(self, msg):
         self.measured = odom_to_state(msg)
+        self.last_odom_time = self._now()
         if self.first_odom_time is None:
-            self.first_odom_time = self._now()
+            self.first_odom_time = self.last_odom_time
 
     def _on_ground_truth(self, msg):
         self.truth = odom_to_state(msg)
@@ -226,6 +235,16 @@ class TrackingControllerNode(Node):
 
         ref = self.trajectory.sample(t)
         meas = self.measured
+        silence = now - self.last_odom_time
+        if 0.0 < self.safety_odom_timeout < silence:
+            violation = (f'no odometry for {silence:.1f} s '
+                         f'(safety.odom_timeout = {self.safety_odom_timeout} s)')
+        else:
+            violation = self._safety_violation(meas, ref)
+        if violation:
+            self.get_logger().error(f'Safety stop: {violation}. The robot is stopped.')
+            self._finish(reason=violation)
+            return
         v, w = self.controller.compute(dt, meas, ref)
         v, w = self._saturate(v, w)
         self.controller.notify_applied(v, w)
@@ -250,7 +269,19 @@ class TrackingControllerNode(Node):
                 path.poses.append(self._pose_stamped(s.x, s.y, s.theta, stamp))
                 pub.publish(path)
 
-    def _finish(self, interrupted=False):
+    def _safety_violation(self, meas, ref):
+        """Return why the run must stop, or None (pose measured by the controller)."""
+        error = math.hypot(meas.x - ref.x, meas.y - ref.y)
+        if 0.0 < self.safety_max_error < error:
+            return f'tracking error {error:.2f} m > safety.max_error = {self.safety_max_error} m'
+        cx, cy, size = self.zone
+        outside = max(abs(meas.x - cx), abs(meas.y - cy)) - size / 2.0
+        if self.safety_zone_margin >= 0.0 and outside > self.safety_zone_margin:
+            return (f'robot {outside:.2f} m outside the {size} m robot area '
+                    f'(safety.zone_margin = {self.safety_zone_margin} m)')
+        return None
+
+    def _finish(self, interrupted=False, reason=None):
         self.done = True
         try:
             for _ in range(3):
@@ -271,8 +302,10 @@ class TrackingControllerNode(Node):
                                   [a - b for a, b in zip(yt, yr)], cols[12], cols[13])
         with open(self.log_path + '.json', 'w') as f:
             json.dump({'controller': self.controller_name, 'trajectory': self.trajectory_name,
-                       'metrics': metrics}, f, indent=2)
+                       'metrics': metrics, 'safety_stop': reason}, f, indent=2)
         status = 'interrupted (partial run saved)' if interrupted else 'finished'
+        if reason:
+            status = f'stopped by safety ({reason}; partial run saved)'
         self.get_logger().info(f'Run {status}. {format_metrics(metrics)}')
         self.get_logger().info(f'Saved {self.log_path}.csv / .json '
                                f'(plot: ros2 run tb3_robust_control plot_results {self.log_path}.csv)')
@@ -298,14 +331,19 @@ def main(args=None):
         while rclpy.ok() and not (node.done and node.auto_shutdown):
             rclpy.spin_once(node, timeout_sec=0.1)
     except (KeyboardInterrupt, ExternalShutdownException):
+        # Ctrl+C reaches the node twice (terminal and launch): the second one must not
+        # interrupt the saving of the partial run
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         if not node.done:
             node._finish(interrupted=True)
     except RuntimeError:
         if rclpy.ok():
             raise
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         if not node.done:
             node._finish(interrupted=True)
     finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

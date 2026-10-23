@@ -117,6 +117,18 @@ disturbances, delay, sensor noise, wind gusts, wheel slip, odometry drift) are c
 See the [package README](src/tb3_robust_control/README.md) for all options, or the step-by-step
 [user guide (French)](guide.md) for every command.
 
+## Real Robot
+
+The same controllers run on the real TurtleBot3 Burger (ROS 2 Jazzy, PC and robot on the same network): an
+identification tool measures the response of the motors and checks the controllers offline with it before any
+closed-loop run, and the run stops on large errors, odometry loss or Wi-Fi loss (velocity watchdog on the robot).
+See the [package README](src/tb3_robust_control/README.md#real-robot) and the [user guide § 9 (French)](guide.md).
+
+```bash
+ros2 run tb3_robust_control identify_robot                                   # once per robot
+ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned     # tracking run
+```
+
 ## Repository Structure
 
 ```
@@ -124,7 +136,8 @@ Robust-Nonlinear-Control-of-a-Mobile-Robot/
 ├── documentation/               # Research notes (French): state of the art, modeling, strategies, test plan
 ├── src/tb3_robust_control/      # ROS 2 package
 │   ├── tb3_robust_control/      # controllers, trajectories, ROS nodes, metrics, plotting
-│   ├── launch/                  # simulation.launch.py
+│   ├── launch/                  # simulation.launch.py, robot.launch.py (real robot)
+│   ├── robot/                   # cmd_vel_watchdog.py, to run on the robot
 │   ├── config/                  # controller gains, bridge, disturbance scenarios
 │   ├── worlds/                  # Gazebo worlds: furnished room (2 m x 2 m robot area), empty
 │   ├── rviz/                    # RViz view

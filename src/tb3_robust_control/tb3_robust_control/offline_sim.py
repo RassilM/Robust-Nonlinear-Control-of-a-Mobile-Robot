@@ -34,6 +34,7 @@ class OfflineConfig:
     initial_offset: tuple = (0.0, 0.0, 0.0)       # (dx, dy, dtheta) of the robot at t = 0
     accel_limit: float = 0.0       # max linear acceleration of the wheels [m/s^2], 0 = none
     meas_delay_steps: int = 0      # measurement delay, in control periods
+    meas_hold_steps: int = 1       # a new measurement every N control periods (slower odometry)
     meas_noise: tuple = (0.0, 0.0, 0.0)           # std of the noise on (x and y, theta, v)
     seed: int = 0
     yaw_accel_limit: float = 0.0   # max yaw acceleration [rad/s^2] (wheel slip), 0 = none
@@ -62,10 +63,12 @@ def simulate(controller, trajectory, cfg: OfflineConfig = OfflineConfig()):
         t = k * dt
         ref = trajectory.sample(t)
         n_p, n_th, n_v = cfg.meas_noise
-        measurements.append(RobotState(x + rng.gauss(0.0, n_p) if n_p else x,
-                                       y + rng.gauss(0.0, n_p) if n_p else y,
-                                       th + rng.gauss(0.0, n_th) if n_th else th,
-                                       v_body + rng.gauss(0.0, n_v) if n_v else v_body, w_real))
+        if k % max(1, cfg.meas_hold_steps) == 0 or not measurements:
+            held = RobotState(x + rng.gauss(0.0, n_p) if n_p else x,
+                              y + rng.gauss(0.0, n_p) if n_p else y,
+                              th + rng.gauss(0.0, n_th) if n_th else th,
+                              v_body + rng.gauss(0.0, n_v) if n_v else v_body, w_real)
+        measurements.append(held)
         while len(measurements) > cfg.meas_delay_steps + 1:
             measurements.popleft()
         v_cmd, w_cmd = controller.compute(dt, measurements[0], ref)

@@ -37,6 +37,9 @@ class InjectorHarness(DisturbanceInjectorNode):
         self.wind_key = None
         self.n_persistent = 0
         self.pending_force = None
+        self.odom_origin = None
+        self.static_tf = SimpleNamespace(transforms=[])
+        self.static_tf.sendTransform = self.static_tf.transforms.append
         self.robot_yaw = 0.0
         self.t0 = 0.0
         self.time = 0.0
@@ -199,3 +202,69 @@ def test_rviz_body_transform_matches_true_pose():
     assert transform.transform.translation.z == truth.pose.pose.position.z
     assert transform.transform.rotation == truth.pose.pose.orientation
     assert node.truth.theta == pytest.approx(1.0)
+
+
+def _odom(x, y, yaw):
+    msg = Odometry()
+    msg.pose.pose.position.x, msg.pose.pose.position.y = x, y
+    msg.pose.pose.orientation.z, msg.pose.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+    return msg
+
+
+def _measured(node):
+    pose = node.odom_pub.messages[-1].pose.pose
+    return pose.position.x, pose.position.y, 2 * math.atan2(pose.orientation.z, pose.orientation.w)
+
+
+def test_real_robot_odometry_is_anchored_on_the_start_of_the_reference():
+    """Wherever the odometry starts, the first pose is the start of the reference."""
+    start = (0.0, 0.0, 0.98)
+    node = InjectorHarness(**{'feedback': 'odom', 'anchor_odom': True, 'spawn_x': start[0],
+                              'spawn_y': start[1], 'spawn_yaw': start[2]})
+    origin = (1.0, 2.0, 0.5)
+    node._on_pose(_odom(*origin), in_world_frame=False)
+    assert _measured(node) == pytest.approx(start)
+    # 10 cm forward and a 0.3 rad turn in the odometry -> same motion from the start pose
+    node._on_pose(_odom(origin[0] + 0.1 * math.cos(0.5), origin[1] + 0.1 * math.sin(0.5), 0.8),
+                  in_world_frame=False)
+    assert _measured(node) == pytest.approx((0.1 * math.cos(0.98), 0.1 * math.sin(0.98), 1.28))
+    # world -> odom transform published for RViz: maps the odometry origin onto the start pose
+    tf = node.static_tf.transforms[-1].transform
+    yaw = 2 * math.atan2(tf.rotation.z, tf.rotation.w)
+    c, s = math.cos(yaw), math.sin(yaw)
+    assert tf.translation.x + c * origin[0] - s * origin[1] == pytest.approx(start[0])
+    assert tf.translation.y + s * origin[0] + c * origin[1] == pytest.approx(start[1])
+    assert yaw + origin[2] == pytest.approx(start[2])
+
+
+def test_shutdown_sends_zero_velocity():
+    node = InjectorHarness()
+    node.stop_robot()
+    assert node.cmd_pub.messages
+    assert all(m.twist.linear.x == 0.0 and m.twist.angular.z == 0.0 for m in node.cmd_pub.messages)
+
+
+@pytest.mark.parametrize('pose, expected', [
+    ((0.05, 0.0), None),
+    ((0.5, 0.0), 'tracking error'),
+    ((1.25, 0.9), 'outside'),
+])
+def test_controller_safety_stop(pose, expected):
+    from tb3_robust_control.controllers import RobotState
+    node = SimpleNamespace(safety_max_error=0.3, safety_zone_margin=0.2, zone=(0.0, 0.0, 2.0))
+    ref = SimpleNamespace(x=pose[0] - 0.05 if expected != 'tracking error' else 0.0,
+                          y=pose[1])
+    reason = controller_module.TrackingControllerNode._safety_violation(
+        node, RobotState(pose[0], pose[1], 0.0), ref)
+    if expected is None:
+        assert reason is None
+    else:
+        assert expected in reason
+
+
+def test_controller_safety_is_off_by_default():
+    from tb3_robust_control.controllers import RobotState
+    node = SimpleNamespace(safety_max_error=0.0, safety_zone_margin=-1.0, zone=(0.0, 0.0, 2.0))
+    ref = SimpleNamespace(x=0.0, y=0.0)
+    assert controller_module.TrackingControllerNode._safety_violation(
+        node, RobotState(5.0, 5.0, 0.0), ref) is None

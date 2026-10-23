@@ -1,7 +1,7 @@
-# Guide d'utilisation de la simulation
+# Guide d'utilisation : simulation et robot réel
 
-Commandes pour lancer la simulation du TurtleBot3 (ROS 2 Jazzy + Gazebo), ajouter du bruit et des perturbations, et
-analyser les résultats. Pour les explications détaillées, voir [`documentation/05_simulation.md`](documentation/05_simulation.md).
+Commandes pour lancer la simulation du TurtleBot3 (ROS 2 Jazzy + Gazebo), ajouter du bruit et des perturbations,
+analyser les résultats, puis passer sur le robot réel (§ 9). Pour les explications détaillées, voir [`documentation/05_simulation.md`](documentation/05_simulation.md).
 
 ---
 
@@ -48,7 +48,7 @@ rosdep install --from-paths src --ignore-src -y
 colcon build --packages-select tb3_robust_control --symlink-install
 source install/setup.bash
 
-# Vérifier : doit afficher controller_node, disturbance_node, plot_results, run_experiments
+# Vérifier : doit afficher controller_node, disturbance_node, identify_robot, plot_results, run_experiments
 ros2 pkg executables tb3_robust_control
 ```
 
@@ -499,3 +499,126 @@ scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au �
 | Simulation lente (le facteur temps réel affiché en bas à droite de Gazebo est très inférieur à 100 %) | Vérifier que la carte NVIDIA est utilisée (`nvidia_gpu:=true`), ou lancer avec `gui:=false` |
 | `gz topic -l` ne voit pas les topics de la simulation | Dans ce terminal, définir `GZ_IP=127.0.0.1` et `GZ_PARTITION` avec la valeur affichée au démarrage, puis lancer `gz topic -l` |
 | `turtlebot3_gazebo` introuvable | `sudo apt install ros-jazzy-turtlebot3-gazebo`, puis refaire le § 2 |
+
+---
+
+## 9. Robot réel (TurtleBot3)
+
+### 9.1 À savoir avant de commencer
+
+- **La position vient de l'odométrie** du robot (roues et IMU pour le cap). Elle voit les rotations et les
+  déplacements où les roues tournent, mais **pas les glissements** : une poussée latérale ou un vent qui fait glisser
+  le robot n'est ni mesuré ni corrigé. Sur le robot réel, on teste donc surtout le suivi nominal et les perturbations
+  logicielles (`actuator_disturbance`, `sensor_noise`, `model_mismatch`). Pour les poussées et le vent, il faudra une
+  mesure externe de la position (caméra au plafond ou capture de mouvement).
+- **La trajectoire part de l'endroit où le robot est posé.** La figure en huit reste à moins de 0,87 m de ce point :
+  il faut un **cercle libre d'environ 1 m de rayon** autour du robot.
+- **Sécurités** :
+  - **sur le PC** : arrêt automatique si l'erreur dépasse 0,3 m (`max_error`), si le robot sort de plus de 0,2 m de
+    la zone de 2 m × 2 m (`zone_margin`), ou si l'odométrie n'arrive plus pendant 0,5 s ;
+  - **sur le robot** : un **chien de garde** arrête le robot si les commandes du PC n'arrivent plus pendant 0,3 s
+    (Wi-Fi coupé). C'est indispensable : le firmware du TurtleBot3 garde sinon la dernière vitesse reçue tant que le
+    driver de la Raspberry Pi tourne ;
+  - **Ctrl+C** arrête le robot immédiatement ;
+  - la vitesse est limitée à 0,21 m/s (limite des roues du Burger).
+
+### 9.2 Préparer le robot (une seule fois)
+
+1. Le robot doit être installé en **ROS 2 Jazzy** (Raspberry Pi et firmware OpenCR), selon le *Quick Start Guide* de
+   ROBOTIS, en choisissant Jazzy : <https://emanual.robotis.com/docs/en/platform/turtlebot3/quick-start/>.
+2. Le PC et le robot doivent être sur le **même réseau Wi-Fi** et utiliser le **même `ROS_DOMAIN_ID`**. Sur le robot,
+   l'afficher avec `echo $ROS_DOMAIN_ID` (ROBOTIS conseille 30) ; sur le PC, mettre la même valeur dans **chaque
+   terminal** (ou l'ajouter à la fin de `~/.bashrc`) :
+   ```bash
+   export ROS_DOMAIN_ID=30
+   ```
+3. Trouver l'adresse IP du robot : sur le robot, `hostname -I`. Dans la suite, remplacer `<IP_ROBOT>` par cette adresse.
+4. Copier le chien de garde sur le robot (un simple script Python, rien à compiler) :
+   ```bash
+   scp ~/ros2_ws/install/tb3_robust_control/share/tb3_robust_control/robot/cmd_vel_watchdog.py ubuntu@<IP_ROBOT>:~/
+   ```
+
+### 9.3 À chaque séance
+
+**Sur le robot**, dans deux terminaux connectés en SSH (`ssh ubuntu@<IP_ROBOT>`) :
+
+```bash
+# Terminal robot 1 : driver du TurtleBot3
+# (TURTLEBOT3_MODEL=burger et LDS_MODEL sont normalement déjà dans le ~/.bashrc du robot)
+ros2 launch turtlebot3_bringup robot.launch.py
+```
+
+```bash
+# Terminal robot 2 : chien de garde (relaie les commandes du PC et arrête le robot si le Wi-Fi coupe)
+python3 ~/cmd_vel_watchdog.py
+```
+
+**Sur le PC**, vérifier la connexion :
+
+```bash
+source /opt/ros/jazzy/setup.bash && source ~/ros2_ws/install/setup.bash
+export ROS_DOMAIN_ID=30          # même valeur que sur le robot
+ros2 topic list                  # doit contenir /odom, /imu, /cmd_vel et /cmd_vel_watchdog
+ros2 topic hz /odom              # fréquence régulière, de l'ordre de 10 à 30 Hz ; Ctrl+C pour arrêter
+```
+
+### 9.4 Identifier le robot (une fois, puis après toute modification mécanique)
+
+Avant de fermer la boucle, on mesure comment le robot répond à ses consignes : retard, temps de réponse, accélération
+maximale et gain, en vitesse linéaire et en vitesse angulaire. Le robot tourne sur place (jusqu'à 2 rad/s), puis
+avance et recule de 20 cm au plus, pendant environ 40 s. Le poser au sol, au milieu d'une zone dégagée, puis :
+
+```bash
+ros2 run tb3_robust_control identify_robot          # demande confirmation avant de bouger
+ros2 run tb3_robust_control identify_robot --scale 0.5   # variante plus douce (échelons divisés par 2)
+```
+
+À la fin, l'outil affiche les paramètres identifiés, puis simule hors ligne les lois `inh_smc` et `inh_smc_tuned` avec
+cette réponse (nominal, bruit, glissement de 10 cm). **Une loi marquée `NOT STABLE` ne doit pas être lancée sur le
+robot** : il faut d'abord la régler (§ 7) et refaire l'analyse, sans refaire les mesures :
+
+```bash
+ros2 run tb3_robust_control identify_robot --analyze ~/rnc_results/identification_<date>.csv
+```
+
+Les mesures sont enregistrées dans `~/rnc_results/identification_<date>.csv` et le résultat dans le `.json` du même nom.
+
+### 9.5 Lancer le suivi de trajectoire
+
+Poser le robot au **centre** de la zone libre (sa position et son cap deviennent le départ de la référence), puis :
+
+```bash
+ros2 launch tb3_robust_control robot.launch.py                        # inh_smc_tuned, figure en huit, 75 s
+ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc    # loi du papier (gains de Rehman)
+ros2 launch tb3_robust_control robot.launch.py scenario:=actuator_disturbance   # perturbation logicielle
+ros2 launch tb3_robust_control robot.launch.py duration:=150.0        # deux tours
+```
+
+Le robot démarre 3 s après le lancement et s'arrête seul à la fin. Les résultats sont enregistrés dans
+`~/rnc_results/` comme en simulation (§ 5) ; sur le robot réel, les colonnes `*_true` contiennent la pose mesurée par
+l'odométrie. Pour l'essai suivant, reposer le robot au centre et relancer la commande : inutile de relancer le
+driver, la référence repart de la nouvelle position. Répéter chaque essai **au moins 3 fois**.
+
+Tous les arguments : `ros2 launch tb3_robust_control robot.launch.py --show-args`. Les scénarios de vent et de
+poussée (`wind_*`, `push_lateral`, `combined`) sont refusés : la force est appliquée par Gazebo.
+
+### 9.6 Perturbations physiques
+
+| Perturbation | Comment | Mesurée par l'odométrie ? |
+|---|---|---|
+| Poussée dans l'axe du robot | pousser ou retenir le robot vers l'avant ou l'arrière | oui (les roues tournent) |
+| Rotation forcée | tourner le robot à la main | oui (IMU) |
+| Poussée latérale, vent (ventilateur, souffleur) | sur le côté du robot | **non** si le robot glisse |
+| Charge | ajouter une masse sur le plateau | effet sur la réponse des moteurs |
+| Sol glissant | feuille de papier, tapis | non (glissement) |
+
+### 9.7 Dépannage sur le robot réel
+
+| Problème | Solution |
+|---|---|
+| `ros2 topic list` sur le PC ne montre pas `/odom` | Le driver tourne-t-il sur le robot ? Même `ROS_DOMAIN_ID` des deux côtés ? Même réseau ? Vérifier aussi `echo $ROS_AUTOMATIC_DISCOVERY_RANGE` (doit être vide ou `SUBNET` des deux côtés, pas `LOCALHOST`). Certains réseaux Wi-Fi (école, entreprise, invités) bloquent la découverte ROS : utiliser un routeur ou un partage de connexion dédié |
+| `Nobody receives the commands on /cmd_vel_watchdog` ou `Nobody receives /cmd_vel_watchdog` | Lancer le chien de garde sur le robot (§ 9.3) |
+| Le robot ne bouge pas, sans erreur | Sur le robot, `ros2 topic echo /cmd_vel` doit afficher des commandes pendant l'essai ; sinon vérifier le chien de garde et le `ROS_DOMAIN_ID` |
+| `Safety stop: no odometry` | Wi-Fi trop faible ou coupé : rapprocher le robot du routeur |
+| `Safety stop: tracking error` ou `outside the robot area` | Le robot s'est trop écarté : vérifier l'espace libre, l'identification (§ 9.4) et les gains |
+| Le robot manque ou saute dans RViz | Les horloges du PC et du robot diffèrent : comparer `date` sur les deux et les synchroniser (`sudo apt install chrony` des deux côtés) |

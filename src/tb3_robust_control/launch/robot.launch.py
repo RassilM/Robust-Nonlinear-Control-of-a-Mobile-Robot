@@ -1,0 +1,114 @@
+"""Trajectory tracking on the real TurtleBot3 (no Gazebo).
+
+On the robot (Raspberry Pi), start the TurtleBot3 driver and the velocity watchdog first:
+    ros2 launch turtlebot3_bringup robot.launch.py
+    python3 cmd_vel_watchdog.py      # stops the robot if the Wi-Fi drops
+Then on the PC (same ROS_DOMAIN_ID, same network):
+    ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
+
+The reference starts where the robot stands when this launch starts (its first odometry pose
+is the start of the reference), so the robot needs a free circle of about 1 m around it for
+the figure-eight. The run stops by itself when the tracking error exceeds `max_error` or when
+the robot leaves the robot area, or when the odometry is lost for 0.5 s (Wi-Fi); Ctrl+C stops
+the robot at any time.
+Only software disturbances can be injected (actuator, sensor): the scenarios with a force
+(`wind.*`) need Gazebo. The pose comes from the wheel odometry and the IMU, which do not see
+the robot slide: pushes and wind are not measured.
+
+Run `ros2 launch tb3_robust_control robot.launch.py --show-args` for all arguments.
+"""
+
+import math
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction
+from launch_ros.actions import Node
+from tb3_robust_control.trajectories import make_trajectory
+import yaml
+
+ARGUMENTS = [
+    ('controller', 'inh_smc_tuned', 'inh_smc_tuned (fast return after a disturbance) | inh_smc '
+     '(Rehman et al. 2025, paper gains) | fbsmc | kanayama'),
+    ('trajectory', 'figure8', 'figure8 | circle | lissajous'),
+    ('scenario', 'nominal', 'software disturbances only: nominal | actuator_disturbance | '
+     'sensor_noise | model_mismatch | path to a YAML file'),
+    ('duration', '75.0', 'tracking duration [s] (one figure-eight lap = 75 s)'),
+    ('max_error', '0.3', 'safety: stop when the measured tracking error exceeds this value [m]'),
+    ('zone_margin', '0.2', 'safety: stop when the robot leaves the robot area by more than this [m]'),
+    ('watchdog', 'true', 'send the commands through the watchdog running on the robot '
+     '(/cmd_vel_watchdog); false = directly on /cmd_vel (no protection against Wi-Fi loss)'),
+    ('rviz', 'true', 'start RViz'),
+    ('plot', 'false', 'open result curves and save a PNG when tracking finishes'),
+    ('log_dir', '~/rnc_results', 'directory of the CSV/JSON run logs'),
+    ('run_name', '', 'file name of the run logs (default: <date>_<controller>_<trajectory>_<scenario>)'),
+    ('params_file', '', 'controller parameters (default: config/controllers.yaml)'),
+]
+
+
+def launch_setup(context):
+    arg = {name: context.launch_configurations[name] for name, _, _ in ARGUMENTS}
+    pkg = get_package_share_directory('tb3_robust_control')
+
+    scenario = arg['scenario']
+    scenario_file = scenario if scenario.endswith('.yaml') else os.path.join(
+        pkg, 'config', 'scenarios', scenario + '.yaml')
+    if not os.path.isfile(scenario_file):
+        raise RuntimeError(f"scenario '{scenario}' not found")
+    with open(scenario_file) as f:
+        disturbances = (yaml.safe_load(f) or {}).get('disturbance_injector', {}).get(
+            'ros__parameters', {}) or {}
+    if disturbances.get('wind.enabled', False):
+        raise RuntimeError(f"scenario '{scenario}' applies a force (wind.*), which only exists in "
+                           'Gazebo. On the real robot, push it or use a fan.')
+    scenario_name = os.path.splitext(os.path.basename(scenario_file))[0]
+
+    params_file = arg['params_file'] or os.path.join(pkg, 'config', 'controllers.yaml')
+    with open(params_file) as f:
+        cfg = yaml.safe_load(f)['tracking_controller']['ros__parameters']
+    zone = cfg.get('zone', {})
+    traj = make_trajectory(arg['trajectory'], center_x=zone.get('center_x', 0.0),
+                           center_y=zone.get('center_y', 0.0),
+                           **cfg.get('trajectory_params', {}).get(arg['trajectory'], {}))
+    xs, ys, yaws = traj.start_pose()
+    radius = max(math.hypot(r.x - xs, r.y - ys) for r in
+                 (traj.sample(traj.period * k / 400) for k in range(400)))
+
+    actions = [
+        LogInfo(msg=(f"[tb3_robust_control] REAL ROBOT: controller={arg['controller']} "
+                     f"trajectory={arg['trajectory']} scenario={scenario_name} "
+                     f"duration={arg['duration']} s. The reference starts at the current pose of "
+                     f'the robot and stays within {radius:.2f} m of it. Ctrl+C stops the robot.')),
+        Node(package='tb3_robust_control', executable='disturbance_node', output='screen',
+             parameters=[scenario_file, {
+                 'use_sim_time': False, 'feedback': 'odom', 'anchor_odom': True,
+                 'cmd_out_topic': ('/cmd_vel_watchdog' if arg['watchdog'].lower() == 'true'
+                                   else '/cmd_vel'),
+                 'publish_world_tf': True, 'spawn_x': xs, 'spawn_y': ys, 'spawn_yaw': yaws}]),
+        Node(package='tb3_robust_control', executable='controller_node', output='screen',
+             parameters=[params_file, {
+                 'use_sim_time': False,
+                 'controller': arg['controller'],
+                 'trajectory': arg['trajectory'],
+                 'duration': float(arg['duration']),
+                 'scenario': scenario_name,
+                 'start_delay': 3.0,
+                 'log_dir': arg['log_dir'],
+                 'run_name': arg['run_name'],
+                 'plot_results': arg['plot'].lower() == 'true',
+                 'safety.max_error': float(arg['max_error']),
+                 'safety.zone_margin': float(arg['zone_margin']),
+                 'safety.odom_timeout': 0.5,
+             }]),
+    ]
+    if arg['rviz'].lower() == 'true':
+        actions.append(Node(package='rviz2', executable='rviz2', output='log',
+                            arguments=['-d', os.path.join(pkg, 'rviz', 'tracking.rviz')]))
+    return actions
+
+
+def generate_launch_description():
+    return LaunchDescription(
+        [DeclareLaunchArgument(name, default_value=default, description=desc)
+         for name, default, desc in ARGUMENTS] + [OpaqueFunction(function=launch_setup)])
