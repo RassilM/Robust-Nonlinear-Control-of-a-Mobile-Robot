@@ -184,7 +184,7 @@ def test_wheel_odometry_and_sensor_drift_do_not_change_physical_heading():
 
 def test_rviz_body_transform_matches_true_pose():
     transforms = []
-    node = SimpleNamespace(frame_id='world', publish_robot_tf=True,
+    node = SimpleNamespace(frame_id='world', publish_robot_tf=True, _now=lambda: 0.0,
                            robot_tf=SimpleNamespace(sendTransform=transforms.append))
     truth = Odometry()
     truth.header.stamp.sec = 12

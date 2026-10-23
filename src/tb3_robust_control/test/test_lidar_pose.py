@@ -24,6 +24,7 @@ class Harness:
         self.spawn, self.origin, self.rest_since, self.twist = spawn, None, None, (0.0, 0.0)
         self.map_frame, self.base_frame, self.waiting_logged = 'map', 'base_footprint', 0
         self.time, self.pose, self.published, self.transforms = 0.0, None, [], []
+        self.odom_xy, self.window, self.moved, self.inconsistent = None, None, [0.0, 0.0], False
         self.pub = SimpleNamespace(publish=self.published.append)
         self.static_tf = SimpleNamespace(sendTransform=self.transforms.append)
 
@@ -33,19 +34,22 @@ class Harness:
                                                            to_msg=Time))
 
     def get_logger(self):
-        return SimpleNamespace(info=lambda text: None)
+        return SimpleNamespace(info=lambda text: None, error=lambda text: None)
 
     def _map_pose(self):
         return None if self.pose is None else (*self.pose, None)
 
     _on_odom = LidarPoseNode._on_odom
     _step = LidarPoseNode._step
+    _consistent = LidarPoseNode._consistent
     _publish_world_tf = LidarPoseNode._publish_world_tf
 
 
-def _odom(v, w):
-    return SimpleNamespace(twist=SimpleNamespace(twist=SimpleNamespace(
-        linear=SimpleNamespace(x=v), angular=SimpleNamespace(z=w))))
+def _odom(v, w, x=0.0, y=0.0):
+    return SimpleNamespace(
+        twist=SimpleNamespace(twist=SimpleNamespace(linear=SimpleNamespace(x=v),
+                                                    angular=SimpleNamespace(z=w))),
+        pose=SimpleNamespace(pose=SimpleNamespace(position=SimpleNamespace(x=x, y=y))))
 
 
 def _yaw(q):
@@ -75,3 +79,22 @@ def test_lidar_pose_is_anchored_at_rest_on_the_start_of_the_reference():
     tf = node.transforms[-1].transform
     assert compose((tf.translation.x, tf.translation.y, _yaw(tf.rotation)),
                    node.origin) == pytest.approx(node.spawn)
+
+
+@pytest.mark.parametrize('scale, published', [(1.0, True), (1.1, True), (0.6, False)])
+def test_lidar_pose_is_withdrawn_when_it_disagrees_with_the_odometry(scale, published):
+    """The real LDS-01 pose once moved 60 % of the odometry distance: it must not be used."""
+    node = Harness()
+    node.pose = (0.0, 0.0, 0.0)
+    node._on_odom(_odom(0.0, 0.0))
+    node.time = 0.5
+    node._step()                                   # anchored at rest
+    for k in range(1, 300):                        # 10 s at 0.12 m/s along x
+        node.time = 0.5 + k / 30
+        d = 0.12 * k / 30
+        node._on_odom(_odom(0.12, 0.0, x=d))
+        node.pose = (scale * d, 0.0, 0.0)
+        node._step()
+    assert node.inconsistent is not published
+    last = node.published[-1].pose.pose.position
+    assert (math.hypot(last.x, last.y) > 0.9 * scale * 1.19) is published

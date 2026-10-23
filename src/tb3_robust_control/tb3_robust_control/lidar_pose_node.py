@@ -9,6 +9,11 @@ logs it as the true pose, or uses it as feedback (robot.launch.py feedback:=lida
 Like the odometry in disturbance_node (anchor_odom), the first pose, taken while the robot is
 at rest, is the start of the reference (spawn_x, spawn_y, spawn_yaw). The static transform
 world -> map is published for RViz. The velocities are copied from /odom.
+
+Consistency check: over windows of 2 s, the distance travelled according to the LiDAR must stay
+close to the one of the odometry (a slip only adds a few cm). If, after 0.5 m, the ratio of the
+two leaves [0.8, 1.25] (wrong LiDAR model or range scale, failing scan matching), the pose is no
+longer published: with feedback:=lidar the controller then stops the robot (no odometry).
 """
 
 import math
@@ -28,6 +33,10 @@ from .disturbance_node import relative_pose
 REST_SPEED = 0.005      # [m/s]   the robot is at rest below these velocities...
 REST_YAW_RATE = 0.02    # [rad/s]
 REST_TIME = 0.3         # [s]     ... for this time
+CHECK_WINDOW = 2.0      # [s]   consistency check between the LiDAR and odometry distances
+CHECK_MIN_MOVE = 0.1    # [m]   windows where the odometry moved less are ignored
+CHECK_AFTER = 0.5       # [m]   odometry distance before the ratio is judged
+CHECK_RATIO = (0.8, 1.25)
 
 
 def compose(a, b):
@@ -54,6 +63,10 @@ class LidarPoseNode(Node):
         self.pub = self.create_publisher(Odometry, '/ground_truth/odom', 10)
         self.create_subscription(Odometry, '/odom', self._on_odom, 10)
         self.twist = (0.0, 0.0)
+        self.odom_xy = None
+        self.window = None          # (start time, odometry xy, LiDAR xy)
+        self.moved = [0.0, 0.0]     # distances travelled over the windows: odometry, LiDAR
+        self.inconsistent = False
         self.rest_since = None
         self.origin = None          # map pose of the robot at the start of the run
         self.waiting_logged = 0
@@ -62,6 +75,7 @@ class LidarPoseNode(Node):
     def _on_odom(self, msg):
         now = self.get_clock().now().nanoseconds * 1e-9
         self.twist = (msg.twist.twist.linear.x, msg.twist.twist.angular.z)
+        self.odom_xy = (msg.pose.pose.position.x, msg.pose.pose.position.y)
         at_rest = abs(self.twist[0]) < REST_SPEED and abs(self.twist[1]) < REST_YAW_RATE
         if not at_rest:
             self.rest_since = None
@@ -94,6 +108,8 @@ class LidarPoseNode(Node):
             self.get_logger().info(
                 f'LiDAR pose anchored: ({x:.3f}, {y:.3f}, {yaw:.3f}) in {self.map_frame} = start '
                 f'of the reference {tuple(round(v, 3) for v in self.spawn)} in world')
+        if self.inconsistent or not self._consistent((x, y)):
+            return
         wx, wy, wyaw = compose(self.spawn, relative_pose(self.origin, (x, y, yaw)))
         msg = Odometry()
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -104,6 +120,34 @@ class LidarPoseNode(Node):
         msg.pose.pose.orientation.w = math.cos(wyaw / 2.0)
         msg.twist.twist.linear.x, msg.twist.twist.angular.z = self.twist
         self.pub.publish(msg)
+
+    def _consistent(self, lidar_xy):
+        """Compare the distances travelled according to the LiDAR and to the odometry."""
+        if self.odom_xy is None:
+            return True
+        now = self.get_clock().now().nanoseconds * 1e-9
+        if self.window is None:
+            self.window = (now, self.odom_xy, lidar_xy)
+            return True
+        t0, odom0, lidar0 = self.window
+        if now - t0 < CHECK_WINDOW:
+            return True
+        d_odom = math.dist(self.odom_xy, odom0)
+        if d_odom >= CHECK_MIN_MOVE:
+            self.moved[0] += d_odom
+            self.moved[1] += math.dist(lidar_xy, lidar0)
+        self.window = (now, self.odom_xy, lidar_xy)
+        if self.moved[0] < CHECK_AFTER:
+            return True
+        ratio = self.moved[1] / self.moved[0]
+        if CHECK_RATIO[0] <= ratio <= CHECK_RATIO[1]:
+            return True
+        self.inconsistent = True
+        self.get_logger().error(
+            f'The LiDAR pose moved {100 * ratio:.0f} % of the distance measured by the odometry: '
+            'wrong LiDAR model (LDS_MODEL) or range scale, or failing scan matching. The LiDAR '
+            'pose is no longer published (with feedback:=lidar, the robot stops).')
+        return False
 
     def _publish_world_tf(self):
         """Static transform world -> map such that the start pose in map is the spawn pose."""

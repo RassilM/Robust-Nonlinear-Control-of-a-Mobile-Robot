@@ -115,6 +115,7 @@ class TrackingControllerNode(Node):
 
         self.measured = None
         self.truth = None
+        self.truth_time = None
         self.applied = (0.0, 0.0)
         self.wind = (0.0, 0.0)
         self.first_odom_time = None
@@ -174,6 +175,7 @@ class TrackingControllerNode(Node):
 
     def _on_ground_truth(self, msg):
         self.truth = odom_to_state(msg)
+        self.truth_time = self._now()
         if not self.publish_robot_tf:
             return
         # Draw the physical robot on the true path, independently of sensor noise
@@ -255,7 +257,10 @@ class TrackingControllerNode(Node):
         self.controller.notify_applied(v, w)
         self._publish_cmd(v, w)
 
-        truth = self.truth or meas
+        # Without a recent true pose (none on the real robot, or LiDAR pose withdrawn), the
+        # measured pose is logged in its place
+        fresh = self.truth is not None and now - self.truth_time < 0.5
+        truth = self.truth if fresh else meas
         stamp = self.get_clock().now().to_msg()
         self.rows.append([t, ref.x, ref.y, ref.theta, ref.v, ref.w,
                           meas.x, meas.y, meas.theta, truth.x, truth.y, truth.theta,

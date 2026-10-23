@@ -659,6 +659,9 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
   perturbe le recalage.
 - La pièce doit avoir des murs et des meubles à moins de 3,5 m (portée du LDS-01).
 - Le robot démarre 5 s après le lancement (le temps que le SLAM démarre). Les arrêts de sécurité restent actifs.
+- **Contrôle de cohérence** : si la pose LiDAR ne parcourt pas la même distance que l'odométrie (rapport hors de
+  0,8-1,25 après 0,5 m), elle est retirée et l'erreur est affichée (§ 9.8). **Ne jamais lancer `feedback:=lidar`
+  tant que l'essai 1 (vérification) n'a pas montré une pose LiDAR proche de l'odométrie.**
 - **Limites** : le LiDAR tourne à 5 Hz et la pose a une précision de l'ordre du centimètre ; sans fermeture de
   boucle, elle dérive lentement (environ 2-3 cm par minute lors de la répétition sur robot simulé). Elle reste
   bien meilleure que l'odométrie dès que le robot glisse.
@@ -678,6 +681,7 @@ revenu à 6 mm de la trajectoire en moins de 5 s.
 | `ros2 topic list` sur le PC ne montre pas `/odom` | Le driver tourne-t-il sur le robot ? Même `ROS_DOMAIN_ID` des deux côtés ? Même réseau ? Vérifier aussi `echo $ROS_AUTOMATIC_DISCOVERY_RANGE` (doit être vide ou `SUBNET` des deux côtés, pas `LOCALHOST`). Certains réseaux Wi-Fi (école, entreprise, invités) bloquent la découverte ROS : utiliser un routeur ou un partage de connexion dédié |
 | `Nobody receives the commands on /cmd_vel_watchdog` ou `Nobody receives /cmd_vel_watchdog` | Lancer le chien de garde sur le robot (§ 9.3) |
 | Le robot ne bouge pas, sans erreur | Sur le robot, `ros2 topic echo /cmd_vel` doit afficher des commandes pendant l'essai ; sinon vérifier le chien de garde et le `ROS_DOMAIN_ID` |
+| `The LiDAR pose moved NN % of the distance measured by the odometry` (`lidar:=true`) | La pose LiDAR n'avance pas comme l'odométrie : elle n'est plus publiée (avec `feedback:=lidar`, le robot s'arrête). Sur le robot du projet, elle avançait de 60 % seulement. Vérifier lequel des deux se trompe avec un mètre ruban : poser le robot face à un mur, mesurer la distance mur-centre du LiDAR et la comparer à `ros2 topic echo /scan --once --field ranges` (première valeur = devant) ; vérifier aussi `LDS_MODEL` sur le robot (`LDS-01` ou `LDS-02`, selon l'étiquette du capteur) |
 | `Safety stop: no odometry` | Wi-Fi trop faible ou coupé : rapprocher le robot du routeur |
 | `Safety stop: tracking error` ou `outside the robot area` | Le robot s'est trop écarté : vérifier l'espace libre, l'identification (§ 9.4) et les gains |
 | Le robot manque ou saute dans RViz | Les horloges du PC et du robot diffèrent : comparer `date` sur les deux et les synchroniser (`sudo apt install chrony` des deux côtés) |
