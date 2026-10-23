@@ -508,9 +508,9 @@ scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au �
 
 - **La position vient de l'odométrie** du robot (roues et IMU pour le cap). Elle voit les rotations et les
   déplacements où les roues tournent, mais **pas les glissements** : une poussée latérale ou un vent qui fait glisser
-  le robot n'est ni mesuré ni corrigé. Sur le robot réel, on teste donc surtout le suivi nominal et les perturbations
-  logicielles (`actuator_disturbance`, `sensor_noise`, `model_mismatch`). Pour les poussées et le vent, il faudra une
-  mesure externe de la position (caméra au plafond ou capture de mouvement).
+  le robot n'est ni mesuré ni corrigé. Avec l'odométrie seule, on teste donc le suivi nominal et les perturbations
+  logicielles (`actuator_disturbance`, `sensor_noise`, `model_mismatch`). Pour les poussées et le vent, ajouter la
+  localisation par LiDAR (§ 9.7).
 - **La trajectoire part de l'endroit où le robot est posé.** La figure en huit reste à moins de 0,87 m de ce point :
   il faut un **cercle libre d'environ 1 m de rayon** autour du robot.
 - **Sécurités** :
@@ -528,7 +528,7 @@ scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au �
    *Quick Start Guide* de ROBOTIS : <https://emanual.robotis.com/docs/en/platform/turtlebot3/quick-start/>. Le PC
    reste en Jazzy : les deux versions communiquent, et le chien de garde convertit les commandes au format du driver
    du robot (`Twist` en Humble, `TwistStamped` en Jazzy). Le modèle doit être `burger` : sur le robot,
-   `grep TURTLEBOT3_MODEL ~/.bashrc` doit afficher `export TURTLEBOT3_MODEL=burger` (sinon, voir § 9.7).
+   `grep TURTLEBOT3_MODEL ~/.bashrc` doit afficher `export TURTLEBOT3_MODEL=burger` (sinon, voir § 9.8).
 2. Le PC et le robot doivent être sur le **même réseau Wi-Fi** et utiliser le **même `ROS_DOMAIN_ID`**. Sur le robot,
    l'afficher avec `echo $ROS_DOMAIN_ID` (ROBOTIS conseille 30) ; sur le PC, mettre la même valeur dans **chaque
    terminal** (ou l'ajouter à la fin de `~/.bashrc`) :
@@ -597,7 +597,7 @@ Comment lire le résultat :
   `(cmd v)` (vitesse commandée au lieu de la vitesse mesurée) est en général meilleure : lancer alors le suivi avec
   `measured_velocity:=false` ;
 - **outliers** : mesures aberrantes ignorées. Des sauts de ω à ±150 rad/s quand le robot passe le cap ±π viennent
-  d'un ancien driver TurtleBot3 en Humble (§ 9.7).
+  d'un ancien driver TurtleBot3 en Humble (§ 9.8).
 
 Robot du projet (Humble, 2026-10-23) : retard 250 ms (v) et 225 ms (ω), constante de temps 90 ms, accélération
 1,8 m/s² et 14 rad/s², gains 1,00 et 0,96, odométrie à 25 Hz, bruit de vitesse 37 % (v) et 28 % (ω). Hors ligne,
@@ -625,15 +625,49 @@ poussée (`wind_*`, `push_lateral`, `combined`) sont refusés : la force est app
 
 ### 9.6 Perturbations physiques
 
-| Perturbation | Comment | Mesurée par l'odométrie ? |
-|---|---|---|
-| Poussée dans l'axe du robot | pousser ou retenir le robot vers l'avant ou l'arrière | oui (les roues tournent) |
-| Rotation forcée | tourner le robot à la main | oui (IMU) |
-| Poussée latérale, vent (ventilateur, souffleur) | sur le côté du robot | **non** si le robot glisse |
-| Charge | ajouter une masse sur le plateau | effet sur la réponse des moteurs |
-| Sol glissant | feuille de papier, tapis | non (glissement) |
+| Perturbation | Comment | Mesurée par l'odométrie ? | Par le LiDAR (§ 9.7) ? |
+|---|---|---|---|
+| Poussée dans l'axe du robot | pousser ou retenir le robot vers l'avant ou l'arrière | oui (les roues tournent) | oui |
+| Rotation forcée | tourner le robot à la main | oui (IMU) | oui |
+| Poussée latérale, vent (ventilateur, souffleur) | sur le côté du robot | **non** si le robot glisse | oui |
+| Charge | ajouter une masse sur le plateau | effet sur la réponse des moteurs | effet sur la réponse des moteurs |
+| Sol glissant | feuille de papier, tapis | non (glissement) | oui |
 
-### 9.7 Dépannage sur le robot réel
+### 9.7 Poussées et vent : localisation LiDAR
+
+L'odométrie ne voit pas le robot glisser. Avec `lidar:=true`, `slam_toolbox` construit la carte de la pièce pendant
+l'essai (elle part de la position du robot au départ) et recale l'odométrie sur les murs avec le LiDAR. Cette pose
+est enregistrée comme position « vraie » (colonnes `*_true` du CSV, chemin vrai dans RViz) : les poussées et le vent
+sont **mesurés**. Avec `feedback:=lidar`, le contrôleur l'utilise aussi : il peut alors les **corriger**.
+
+```bash
+# 1. Vérification sans perturbation : la pose LiDAR et l'odométrie doivent rester à 1-2 cm l'une de l'autre
+ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false lidar:=true run_name:=lidar_nominal_1
+
+# 2. Poussées, contrôleur sur l'odométrie (il ne voit pas le glissement, le LiDAR le mesure)
+ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false lidar:=true run_name:=push_odom_1
+
+# 3. Poussées, contrôleur sur le LiDAR (il voit le glissement et le corrige)
+ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback:=lidar run_name:=push_lidar_1
+
+# 4. Vent : ventilateur posé à côté de la trajectoire, mêmes commandes avec run_name:=fan_odom_1 / fan_lidar_1
+```
+
+- **Poussée** : vers 20 s et 45 s, pousser le robot **sur le côté**, d'un coup bref et franc (quelques cm), puis
+  s'écarter aussitôt. Les mêmes instants pour tous les essais permettent de comparer.
+- **Pendant l'essai, rester à l'écart** : le LiDAR voit les jambes des personnes qui bougent autour du robot, ce qui
+  perturbe le recalage.
+- La pièce doit avoir des murs et des meubles à moins de 3,5 m (portée du LDS-01).
+- Le robot démarre 5 s après le lancement (le temps que le SLAM démarre). Les arrêts de sécurité restent actifs.
+- **Limites** : le LiDAR tourne à 5 Hz et la pose a une précision de l'ordre du centimètre ; sans fermeture de
+  boucle, elle dérive lentement (environ 2-3 cm par minute lors de la répétition sur robot simulé). Elle reste
+  bien meilleure que l'odométrie dès que le robot glisse.
+
+Répétition sur un robot simulé avec LiDAR (deux glissements de 10 cm) : avec `lidar:=true`, l'écart réel restait
+d'environ 10 cm après la première poussée (le contrôleur ne la voit pas) ; avec `feedback:=lidar`, le robot était
+revenu à 6 mm de la trajectoire en moins de 5 s.
+
+### 9.8 Dépannage sur le robot réel
 
 | Problème | Solution |
 |---|---|

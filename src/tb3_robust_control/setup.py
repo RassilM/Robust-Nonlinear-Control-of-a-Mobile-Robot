@@ -30,6 +30,7 @@ setup(
             'controller_node = tb3_robust_control.controller_node:main',
             'disturbance_node = tb3_robust_control.disturbance_node:main',
             'identify_robot = tb3_robust_control.identification:main',
+            'lidar_pose_node = tb3_robust_control.lidar_pose_node:main',
             'plot_results = tb3_robust_control.plot_results:main',
             'run_experiments = tb3_robust_control.run_experiments:main',
         ],

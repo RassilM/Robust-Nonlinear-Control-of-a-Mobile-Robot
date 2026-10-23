@@ -277,6 +277,12 @@ ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
   stands. Odometry does not see the robot slide: pushes and wind are neither measured nor corrected without an
   external pose measurement. The scenarios with a Gazebo force are refused; software disturbances work as in
   simulation.
+- **LiDAR** (`lidar:=true`): slam_toolbox (`config/slam_lidar.yaml`) maps the room during the run and corrects
+  the odometry with the LDS-01 scans; `lidar_pose_node` anchors this pose on the start of the reference and
+  publishes it on `/ground_truth/odom`, so it is logged as the true pose: slips (pushes, fan) are measured. With
+  `feedback:=lidar` the controller uses it and corrects them. Rehearsal on a simulated robot with a LiDAR (two
+  10 cm slides): residual error ~10 cm with the odometry feedback, back within 6 mm in less than 5 s with the
+  LiDAR feedback; the SLAM pose drifts by ~2-3 cm per minute (no loop closure).
 - **`identify_robot`**: open-loop steps (turns on the spot up to 2 rad/s, ±20 cm forward/backward), then a fit of
   delay, first-order lag, acceleration limit and gain on each channel, and an offline simulation of `inh_smc` and
   `inh_smc_tuned` with this actuation (`offline_sim`, with the odometry rate). A controller reported unstable must

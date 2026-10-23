@@ -85,6 +85,9 @@ class TrackingControllerNode(Node):
         self.safety_max_error = p('safety.max_error', 0.0)       # [m], 0 = off
         self.safety_zone_margin = p('safety.zone_margin', -1.0)  # [m], < 0 = off
         self.safety_odom_timeout = p('safety.odom_timeout', 0.0)  # [s], 0 = off
+        # world -> base_footprint from the true pose, for RViz (simulation). On the real robot
+        # base_footprint already has a parent (odom, from the robot driver).
+        self.publish_robot_tf = p('publish_robot_tf', True)
         traj_params = {k: p(f'trajectory_params.{self.trajectory_name}.{k}', 0.0)
                        for k in ('period', 'radius', 'amplitude_x', 'amplitude_y')}
         self.trajectory = make_trajectory(self.trajectory_name, center_x=self.zone[0],
@@ -171,6 +174,8 @@ class TrackingControllerNode(Node):
 
     def _on_ground_truth(self, msg):
         self.truth = odom_to_state(msg)
+        if not self.publish_robot_tf:
+            return
         # Draw the physical robot on the true path, independently of sensor noise
         # and wheel-odometry drift. robot_state_publisher supplies the body links.
         transform = TransformStamped()
