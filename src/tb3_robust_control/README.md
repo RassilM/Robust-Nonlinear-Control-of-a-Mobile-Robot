@@ -254,8 +254,9 @@ All commands are saturated in the wheel-speed diamond $`|v| + \frac{L}{2}|\omega
 
 ## Real robot
 
-The same controllers run on the real TurtleBot3 Burger (ROS 2 Jazzy on the robot, same network and
-`ROS_DOMAIN_ID` as the PC). Step-by-step commands (French): [guide § 9](../../guide.md#9-robot-réel-turtlebot3).
+The same controllers run on the real TurtleBot3 Burger (ROS 2 Humble or Jazzy on the robot, Jazzy on the PC,
+same network and `ROS_DOMAIN_ID`). The watchdog on the robot converts the commands to the type of the TurtleBot3
+driver (`Twist` on Humble, `TwistStamped` on Jazzy). Step-by-step commands (French): [guide § 9](../../guide.md#9-robot-réel-turtlebot3).
 
 ```
  PC: controller_node ──► disturbance_node ──/cmd_vel_watchdog──► robot: cmd_vel_watchdog.py ──/cmd_vel──► turtlebot3_node

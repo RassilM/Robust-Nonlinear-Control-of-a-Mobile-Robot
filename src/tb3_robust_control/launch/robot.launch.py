@@ -38,7 +38,8 @@ ARGUMENTS = [
     ('max_error', '0.3', 'safety: stop when the measured tracking error exceeds this value [m]'),
     ('zone_margin', '0.2', 'safety: stop when the robot leaves the robot area by more than this [m]'),
     ('watchdog', 'true', 'send the commands through the watchdog running on the robot '
-     '(/cmd_vel_watchdog); false = directly on /cmd_vel (no protection against Wi-Fi loss)'),
+     '(/cmd_vel_watchdog); false = directly on /cmd_vel as TwistStamped (Jazzy driver only, no '
+     'protection against Wi-Fi loss)'),
     ('rviz', 'true', 'start RViz'),
     ('plot', 'false', 'open result curves and save a PNG when tracking finishes'),
     ('log_dir', '~/rnc_results', 'directory of the CSV/JSON run logs'),
@@ -75,6 +76,9 @@ def launch_setup(context):
     radius = max(math.hypot(r.x - xs, r.y - ys) for r in
                  (traj.sample(traj.period * k / 400) for k in range(400)))
 
+    # Commands go through the watchdog running on the robot, which converts them to the type of
+    # the TurtleBot3 driver (Twist on Humble, TwistStamped on Jazzy)
+    cmd_out = '/cmd_vel_watchdog' if arg['watchdog'].lower() == 'true' else '/cmd_vel'
     actions = [
         LogInfo(msg=(f"[tb3_robust_control] REAL ROBOT: controller={arg['controller']} "
                      f"trajectory={arg['trajectory']} scenario={scenario_name} "
@@ -83,12 +87,12 @@ def launch_setup(context):
         Node(package='tb3_robust_control', executable='disturbance_node', output='screen',
              parameters=[scenario_file, {
                  'use_sim_time': False, 'feedback': 'odom', 'anchor_odom': True,
-                 'cmd_out_topic': ('/cmd_vel_watchdog' if arg['watchdog'].lower() == 'true'
-                                   else '/cmd_vel'),
+                 'cmd_out_topic': cmd_out,
                  'publish_world_tf': True, 'spawn_x': xs, 'spawn_y': ys, 'spawn_yaw': yaws}]),
         Node(package='tb3_robust_control', executable='controller_node', output='screen',
              parameters=[params_file, {
                  'use_sim_time': False,
+                 'applied_cmd_topic': cmd_out,   # nothing on the PC subscribes to /cmd_vel
                  'controller': arg['controller'],
                  'trajectory': arg['trajectory'],
                  'duration': float(arg['duration']),

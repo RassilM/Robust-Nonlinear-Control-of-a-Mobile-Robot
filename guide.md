@@ -524,8 +524,11 @@ scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au �
 
 ### 9.2 Préparer le robot (une seule fois)
 
-1. Le robot doit être installé en **ROS 2 Jazzy** (Raspberry Pi et firmware OpenCR), selon le *Quick Start Guide* de
-   ROBOTIS, en choisissant Jazzy : <https://emanual.robotis.com/docs/en/platform/turtlebot3/quick-start/>.
+1. Le robot doit être installé en **ROS 2 Humble ou Jazzy** (Raspberry Pi et firmware OpenCR), selon le
+   *Quick Start Guide* de ROBOTIS : <https://emanual.robotis.com/docs/en/platform/turtlebot3/quick-start/>. Le PC
+   reste en Jazzy : les deux versions communiquent, et le chien de garde convertit les commandes au format du driver
+   du robot (`Twist` en Humble, `TwistStamped` en Jazzy). Le modèle doit être `burger` : sur le robot,
+   `grep TURTLEBOT3_MODEL ~/.bashrc` doit afficher `export TURTLEBOT3_MODEL=burger` (sinon, voir § 9.7).
 2. Le PC et le robot doivent être sur le **même réseau Wi-Fi** et utiliser le **même `ROS_DOMAIN_ID`**. Sur le robot,
    l'afficher avec `echo $ROS_DOMAIN_ID` (ROBOTIS conseille 30) ; sur le PC, mettre la même valeur dans **chaque
    terminal** (ou l'ajouter à la fin de `~/.bashrc`) :
@@ -551,6 +554,8 @@ ros2 launch turtlebot3_bringup robot.launch.py
 ```bash
 # Terminal robot 2 : chien de garde (relaie les commandes du PC et arrête le robot si le Wi-Fi coupe)
 python3 ~/cmd_vel_watchdog.py
+# Il doit afficher "Relaying /cmd_vel_watchdog -> /cmd_vel (Twist)" (ou TwistStamped en Jazzy)
+# une fois le driver démarré
 ```
 
 **Sur le PC**, vérifier la connexion :
@@ -616,6 +621,9 @@ poussée (`wind_*`, `push_lateral`, `combined`) sont refusés : la force est app
 
 | Problème | Solution |
 |---|---|
+| `ros2 launch turtlebot3_bringup robot.launch.py` sur le robot : `No such file or directory: ... turtlebot3_burger_cam.urdf` | Le modèle configuré est `burger_cam`, absent de l'installation. Sur le robot : `export TURTLEBOT3_MODEL=burger`, puis relancer ; pour le garder, corriger la ligne dans `~/.bashrc` : `sed -i 's/^export TURTLEBOT3_MODEL=.*/export TURTLEBOT3_MODEL=burger/' ~/.bashrc` |
+| `Package 'turtlebot3_bringup' not found` | La commande a été lancée sur le PC : le driver se lance **sur le robot**, après `ssh ubuntu@<IP_ROBOT>` |
+| Le chien de garde affiche `Waiting for the TurtleBot3 driver` | Le driver n'est pas lancé sur le robot, ou il a un autre nom de nœud : forcer le type avec `python3 ~/cmd_vel_watchdog.py --type twist` (Humble) ou `--type stamped` (Jazzy) |
 | `ros2 topic list` sur le PC ne montre pas `/odom` | Le driver tourne-t-il sur le robot ? Même `ROS_DOMAIN_ID` des deux côtés ? Même réseau ? Vérifier aussi `echo $ROS_AUTOMATIC_DISCOVERY_RANGE` (doit être vide ou `SUBNET` des deux côtés, pas `LOCALHOST`). Certains réseaux Wi-Fi (école, entreprise, invités) bloquent la découverte ROS : utiliser un routeur ou un partage de connexion dédié |
 | `Nobody receives the commands on /cmd_vel_watchdog` ou `Nobody receives /cmd_vel_watchdog` | Lancer le chien de garde sur le robot (§ 9.3) |
 | Le robot ne bouge pas, sans erreur | Sur le robot, `ros2 topic echo /cmd_vel` doit afficher des commandes pendant l'essai ; sinon vérifier le chien de garde et le `ROS_DOMAIN_ID` |
