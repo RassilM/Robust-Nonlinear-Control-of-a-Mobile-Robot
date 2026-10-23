@@ -281,6 +281,12 @@ ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
   delay, first-order lag, acceleration limit and gain on each channel, and an offline simulation of `inh_smc` and
   `inh_smc_tuned` with this actuation (`offline_sim`, with the odometry rate). A controller reported unstable must
   not be run on the robot. `--analyze <csv>` re-runs the analysis.
+- **Robot of the project** (Humble driver, identified 2026-10-23): loop delay 250 ms (v) and 225 ms (w), first-order
+  lag 90 ms, acceleration 1.8 m/s² and 14 rad/s², gains 1.00 and 0.96, odometry at 25 Hz with a velocity noise of
+  37 % (v) and 28 % (w). With this noise the flatness laws do better with the commanded velocity
+  (`measured_velocity:=false`; offline, `inh_smc_tuned` max error 34 mm instead of 52 mm). The robot lags the
+  reference by about v × delay (2.5 cm at 0.1 m/s). The old driver does not wrap the IMU heading difference:
+  `identify_robot` ignores the resulting yaw-rate jumps.
 - **Safety**: stop when the tracking error exceeds 0.3 m, when the robot leaves the area by more than 0.2 m or
   when the odometry is lost for 0.5 s (`controller_node` parameters `safety.*`, off in simulation); zero velocity on
   Ctrl+C; on the robot, `cmd_vel_watchdog.py` stops the robot when the PC commands stop for 0.3 s (the TurtleBot3

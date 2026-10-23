@@ -588,11 +588,27 @@ ros2 run tb3_robust_control identify_robot --analyze ~/rnc_results/identificatio
 
 Les mesures sont enregistrées dans `~/rnc_results/identification_<date>.csv` et le résultat dans le `.json` du même nom.
 
+Comment lire le résultat :
+
+- **delay** : temps entre la commande envoyée par le PC et le début de la réponse mesurée (moteurs + calcul de
+  l'odométrie + Wi-Fi). Avec un retard d, le robot suit la référence avec un décalage d'environ v × d (2,5 cm à
+  0,1 m/s pour 250 ms) : c'est normal, ce n'est pas une instabilité ;
+- **noise** : bruit de la vitesse mesurée par l'odométrie, en % de la vitesse. Au-delà de ~10 %, la variante
+  `(cmd v)` (vitesse commandée au lieu de la vitesse mesurée) est en général meilleure : lancer alors le suivi avec
+  `measured_velocity:=false` ;
+- **outliers** : mesures aberrantes ignorées. Des sauts de ω à ±150 rad/s quand le robot passe le cap ±π viennent
+  d'un ancien driver TurtleBot3 en Humble (§ 9.7).
+
+Robot du projet (Humble, 2026-10-23) : retard 250 ms (v) et 225 ms (ω), constante de temps 90 ms, accélération
+1,8 m/s² et 14 rad/s², gains 1,00 et 0,96, odométrie à 25 Hz, bruit de vitesse 37 % (v) et 28 % (ω). Hors ligne,
+`inh_smc_tuned` en `(cmd v)` reste sous 34 mm d'erreur en nominal (52 mm avec la vitesse mesurée).
+
 ### 9.5 Lancer le suivi de trajectoire
 
 Poser le robot au **centre** de la zone libre (sa position et son cap deviennent le départ de la référence), puis :
 
 ```bash
+ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false   # recommandé pour le robot du projet
 ros2 launch tb3_robust_control robot.launch.py                        # inh_smc_tuned, figure en huit, 75 s
 ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc    # loi du papier (gains de Rehman)
 ros2 launch tb3_robust_control robot.launch.py scenario:=actuator_disturbance   # perturbation logicielle
@@ -622,6 +638,7 @@ poussée (`wind_*`, `push_lateral`, `combined`) sont refusés : la force est app
 | Problème | Solution |
 |---|---|
 | `ros2 launch turtlebot3_bringup robot.launch.py` sur le robot : `No such file or directory: ... turtlebot3_burger_cam.urdf` | Le modèle configuré est `burger_cam`, absent de l'installation. Sur le robot : `export TURTLEBOT3_MODEL=burger`, puis relancer ; pour le garder, corriger la ligne dans `~/.bashrc` : `sed -i 's/^export TURTLEBOT3_MODEL=.*/export TURTLEBOT3_MODEL=burger/' ~/.bashrc` |
+| `identify_robot` signale des `yaw-rate sample(s) ignored` (sauts de ω de ±150 rad/s) | Le driver du robot est une ancienne version Humble qui ne ramène pas l'écart de cap dans [−π, π] : à chaque passage du cap par ±π, ω fait un pic et la position fait un petit saut (quelques mm quand le robot roule). Mettre le driver à jour sur le robot : `cd ~/turtlebot3_ws/src/turtlebot3 && git status && git pull`, puis `cd ~/turtlebot3_ws && colcon build --symlink-install --packages-select turtlebot3_node` (si `git status` montre des modifications locales, les sauvegarder d'abord) |
 | `Package 'turtlebot3_bringup' not found` | La commande a été lancée sur le PC : le driver se lance **sur le robot**, après `ssh ubuntu@<IP_ROBOT>` |
 | Le chien de garde affiche `Waiting for the TurtleBot3 driver` | Le driver n'est pas lancé sur le robot, ou il a un autre nom de nœud : forcer le type avec `python3 ~/cmd_vel_watchdog.py --type twist` (Humble) ou `--type stamped` (Jazzy) |
 | `ros2 topic list` sur le PC ne montre pas `/odom` | Le driver tourne-t-il sur le robot ? Même `ROS_DOMAIN_ID` des deux côtés ? Même réseau ? Vérifier aussi `echo $ROS_AUTOMATIC_DISCOVERY_RANGE` (doit être vide ou `SUBNET` des deux côtés, pas `LOCALHOST`). Certains réseaux Wi-Fi (école, entreprise, invités) bloquent la découverte ROS : utiliser un routeur ou un partage de connexion dédié |

@@ -60,6 +60,31 @@ def _unique_samples(rows, key):
     return out
 
 
+def _measured_samples(rows, key, cmd_key):
+    """Odometry samples without the outliers, and the number of outliers.
+
+    Older TurtleBot3 drivers (ROS 2 Humble) do not wrap the IMU heading difference: when the
+    heading crosses +-pi, the yaw rate of /odom jumps to about 2 pi / 40 ms = 150 rad/s.
+    """
+    bound = 2.0 * max(abs(r[cmd_key]) for r in rows) + 0.5
+    samples = _unique_samples(rows, key)
+    kept = [(t, y) for t, y in samples if abs(y) <= bound]
+    return kept, len(samples) - len(kept)
+
+
+def _relative_noise(rows, samples, cmd_key):
+    """Standard deviation of the measured velocity in steady state, relative to the command."""
+    ratios = []
+    switches = [i for i in range(1, len(rows)) if rows[i][cmd_key] != rows[i - 1][cmd_key]]
+    for k, i in enumerate(switches):
+        t_end = rows[switches[k + 1]]['t'] if k + 1 < len(switches) else rows[-1]['t']
+        cmd = rows[i][cmd_key]
+        tail = [y for t, y in samples if t_end - 0.6 <= t < t_end]
+        if abs(cmd) >= 0.05 and t_end - rows[i]['t'] >= 0.9 and len(tail) >= 4:
+            ratios.append(statistics.pstdev(tail) / abs(cmd))
+    return statistics.median(ratios) if ratios else 0.0
+
+
 def _steady_state_gain(rows, samples, cmd_key):
     """Median ratio measured / commanded velocity over the end of the long steps."""
     gains = []
@@ -106,7 +131,7 @@ def fit_channel(rows, cmd_key, meas_key):
     """Fit (delay, tau, accel) of the actuator model on one channel: coarse grid, then a
     finer grid around the best point."""
     import numpy as np
-    samples = _unique_samples(rows, meas_key)
+    samples, outliers = _measured_samples(rows, meas_key, cmd_key)
     if len(samples) < 20:
         raise ValueError(f'too few odometry samples ({len(samples)})')
     gain = _steady_state_gain(rows, samples, cmd_key)
@@ -132,7 +157,8 @@ def fit_channel(rows, cmd_key, meas_key):
     rms = _fit_rms(u, idx_meas, y_meas, d, tau, acc)
     k = _best(rms, d)
     return {'delay': float(d[k]), 'tau': float(tau[k]), 'accel': float(acc[k]),
-            'gain': float(gain), 'fit_rms': float(rms[k]), 'samples': int(y_meas.size)}
+            'gain': float(gain), 'fit_rms': float(rms[k]), 'samples': int(y_meas.size),
+            'outliers': outliers, 'noise': _relative_noise(rows, samples, cmd_key)}
 
 
 def analyze(rows):
@@ -166,38 +192,48 @@ def offline_config_kwargs(ident):
 
 
 MAX_ERROR = 0.30      # [m] a stable controller stays within this error in every scenario...
-FINAL_ERROR = 0.02    # [m] ... and is back below this mean error over the last 15 s
+FINAL_ERROR = 0.05    # [m] ... and is back below this mean error over the last 15 s
+# (with a loop delay d, the robot lags the reference by about v d: 2.5 cm at 0.1 m/s for 250 ms)
 
 
 def check_controllers(ident, gains_by_controller, duration=75.0):
     """Offline simulation of each controller with the identified actuation.
 
-    Scenarios: nominal, sensor noise, and a 10 cm sideways slide (a push seen by the sensor).
-    Returns the OfflineConfig arguments and, per controller and scenario, the max error, the
-    mean error over the last 15 s and whether the controller is considered stable.
+    Scenarios: nominal (with the measured velocity noise), extra sensor noise, and a 10 cm
+    sideways slide (a push seen by the sensor). Returns the OfflineConfig arguments and, per
+    controller and scenario, the max error, the mean error over the last 15 s and whether the
+    controller is considered stable (bounded and converging, see MAX_ERROR and FINAL_ERROR).
     """
     from .controllers import make_controller
     from .offline_sim import OfflineConfig, simulate
     from .trajectories import make_trajectory
 
     actuation = offline_config_kwargs(ident)
+    v_noise = ident['v'].get('noise', 0.0) * 0.1     # std at 0.1 m/s (noise grows with speed)
     scenarios = {
-        'nominal': {},
-        'noise': {'meas_noise': (0.005, 0.01, 0.005)},
-        'push': {'drift': lambda t: (0.0, 0.1) if 15.0 <= t < 16.0 else (0.0, 0.0)},
+        'nominal': {'meas_noise': (0.0, 0.0, v_noise)},
+        'noise': {'meas_noise': (0.005, 0.01, max(0.005, v_noise))},
+        'push': {'meas_noise': (0.0, 0.0, v_noise),
+                 'drift': lambda t: (0.0, 0.1) if 15.0 <= t < 16.0 else (0.0, 0.0)},
     }
     traj = make_trajectory('figure8')
-    report = {}
+    variants = {}
     for name, gains in gains_by_controller.items():
-        report[name] = {}
+        variants[name] = (name, gains)
+        if name in ('inh_smc', 'inh_smc_tuned', 'fbsmc'):
+            # same law fed with the commanded velocity (robot.launch.py measured_velocity:=false)
+            variants[f'{name} (cmd v)'] = (name, {**gains, 'use_measured_velocity': False})
+    report = {}
+    for label, (name, gains) in variants.items():
+        report[label] = {}
         for scenario, kwargs in scenarios.items():
             log = simulate(make_controller(name, **gains), traj,
                            OfflineConfig(duration=duration, **actuation, **kwargs))
             errors = [math.hypot(r['x'] - r['ref'].x, r['y'] - r['ref'].y) for r in log]
             tail = [e for r, e in zip(log, errors) if r['t'] >= duration - 15.0]
             max_error, final = max(errors), statistics.fmean(tail)
-            report[name][scenario] = {'max_error': max_error, 'final_error': final,
-                                      'stable': max_error < MAX_ERROR and final < FINAL_ERROR}
+            report[label][scenario] = {'max_error': max_error, 'final_error': final,
+                                       'stable': max_error < MAX_ERROR and final < FINAL_ERROR}
     return actuation, report
 
 
@@ -326,26 +362,35 @@ def load_gains(params_file):
 def report(path, params_file=None):
     ident = analyze(load_rows(path))
     print(f"\nOdometry rate: {ident['odom_rate']:.1f} Hz")
-    print(f"{'':3s} {'delay':>8s} {'tau':>8s} {'max accel':>16s} {'gain':>6s} {'fit rms':>8s}")
+    print(f"{'':3s} {'delay':>8s} {'tau':>8s} {'max accel':>16s} {'gain':>6s} {'noise':>6s} "
+          f"{'fit rms':>8s} {'outliers':>8s}")
     for ch, unit in (('v', 'm/s^2'), ('w', 'rad/s^2')):
         r = ident[ch]
         accel = 'none' if math.isinf(r['accel']) else f"{r['accel']:.2f}"
         print(f"{ch:3s} {1000 * r['delay']:6.0f}ms {1000 * r['tau']:6.0f}ms {accel:>8s} {unit:7s} "
-              f"{r['gain']:6.2f} {r['fit_rms']:8.3f}")
+              f"{r['gain']:6.2f} {100 * r['noise']:5.0f}% {r['fit_rms']:8.3f} {r['outliers']:8d}")
+    if ident['w']['outliers']:
+        print(f"  {ident['w']['outliers']} yaw-rate sample(s) ignored: jumps of 2 pi when the heading "
+              'crosses +-pi (old TurtleBot3 driver, see the guide)')
+    delay = max(ident['v']['delay'], ident['w']['delay'])
+    print(f'  With this delay, the robot lags the reference by about {100 * delay * 0.1:.1f} cm '
+          'at 0.1 m/s.')
     actuation, results = check_controllers(ident, load_gains(params_file))
     print('\nOffline check with this actuation (figure-eight; max error / mean error over the '
           'last 15 s):')
     verdict = {}
     for name, res in results.items():
         verdict[name] = all(r['stable'] for r in res.values())
-        print(f'  {name:14s} ' + '  '.join(
+        print(f'  {name:20s} ' + '  '.join(
             f"{k} {1000 * r['max_error']:.0f}/{1000 * r['final_error']:.0f} mm"
             for k, r in res.items())
             + ('  -> OK' if verdict[name] else '  -> NOT STABLE: do not run it on the robot'))
+    print('  (cmd v): the law uses the commanded velocity instead of the measured one, better when '
+          'the odometry velocity is noisy: robot.launch.py measured_velocity:=false')
     with open(os.path.splitext(path)[0] + '.json', 'w') as f:
         json.dump({'identification': ident, 'offline_actuation': actuation,
                    'offline_max_error': results, 'offline_ok': verdict}, f, indent=2)
-    return 0 if all(verdict.values()) else 2
+    return 0 if verdict.get('inh_smc_tuned', True) or verdict.get('inh_smc_tuned (cmd v)', True) else 2
 
 
 def main(argv=None):

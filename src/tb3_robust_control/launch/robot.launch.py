@@ -35,6 +35,8 @@ ARGUMENTS = [
     ('scenario', 'nominal', 'software disturbances only: nominal | actuator_disturbance | '
      'sensor_noise | model_mismatch | path to a YAML file'),
     ('duration', '75.0', 'tracking duration [s] (one figure-eight lap = 75 s)'),
+    ('measured_velocity', 'true', 'flatness controllers (inh_smc*, fbsmc): use the velocity measured '
+     'by the odometry (true) or the commanded one (false, better when the odometry is noisy)'),
     ('max_error', '0.3', 'safety: stop when the measured tracking error exceeds this value [m]'),
     ('zone_margin', '0.2', 'safety: stop when the robot leaves the robot area by more than this [m]'),
     ('watchdog', 'true', 'send the commands through the watchdog running on the robot '
@@ -79,6 +81,10 @@ def launch_setup(context):
     # Commands go through the watchdog running on the robot, which converts them to the type of
     # the TurtleBot3 driver (Twist on Humble, TwistStamped on Jazzy)
     cmd_out = '/cmd_vel_watchdog' if arg['watchdog'].lower() == 'true' else '/cmd_vel'
+    overrides = {}
+    if arg['controller'] in ('inh_smc', 'inh_smc_tuned', 'fbsmc'):
+        overrides[f"gains.{arg['controller']}.use_measured_velocity"] = \
+            arg['measured_velocity'].lower() == 'true'
     actions = [
         LogInfo(msg=(f"[tb3_robust_control] REAL ROBOT: controller={arg['controller']} "
                      f"trajectory={arg['trajectory']} scenario={scenario_name} "
@@ -104,6 +110,7 @@ def launch_setup(context):
                  'safety.max_error': float(arg['max_error']),
                  'safety.zone_margin': float(arg['zone_margin']),
                  'safety.odom_timeout': 0.5,
+                 **overrides,
              }]),
     ]
     if arg['rviz'].lower() == 'true':
