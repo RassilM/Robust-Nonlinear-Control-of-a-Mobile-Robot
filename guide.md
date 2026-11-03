@@ -535,7 +535,21 @@ scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au �
    ```bash
    export ROS_DOMAIN_ID=30
    ```
-3. Trouver l'adresse IP du robot : sur le robot, `hostname -I`. Dans la suite, remplacer `<IP_ROBOT>` par cette adresse.
+3. **Adresse IP du robot.** Robot du projet : **`192.168.0.200`** (utilisateur `ubuntu`, sur le réseau Wi-Fi
+   `192.168.0.x`). Dans la suite, remplacer `<IP_ROBOT>` par cette adresse :
+   ```bash
+   ssh ubuntu@192.168.0.200
+   ```
+   Repère : l'invite `rassi-m@rassil` est le PC, l'invite `ubuntu@ubuntu` est le robot.
+
+   Si l'adresse a changé (autre réseau, nouvelle adresse donnée par le routeur), la retrouver **depuis le PC**,
+   connecté au même réseau : le robot est la carte réseau Raspberry Pi `d8:3a:dd:e2:ce:59`.
+   ```bash
+   for i in $(seq 1 254); do ping -c1 -W1 192.168.0.$i > /dev/null 2>&1 & done; wait
+   ip neigh | grep -i d8:3a:dd:e2:ce:59        # affiche "192.168.0.xxx ... d8:3a:dd:e2:ce:59"
+   ```
+   (adapter `192.168.0` au réseau du PC, donné par `ip -4 addr`). Sur le robot lui-même, `hostname -I` affiche aussi
+   son adresse. Pour qu'elle ne change plus, réserver cette adresse pour le robot dans le routeur (bail DHCP fixe).
 4. Copier le chien de garde sur le robot (un simple script Python, rien à compiler) :
    ```bash
    scp ~/ros2_ws/install/tb3_robust_control/share/tb3_robust_control/robot/cmd_vel_watchdog.py ubuntu@<IP_ROBOT>:~/
