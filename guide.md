@@ -673,6 +673,10 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
   perturbe le recalage.
 - La pièce doit avoir des murs et des meubles à moins de 3,5 m (portée du LDS-01).
 - Le robot démarre 5 s après le lancement (le temps que le SLAM démarre). Les arrêts de sécurité restent actifs.
+- **LiDAR monté tourné** : `ros2 run tb3_robust_control check_lidar_scale` fait avancer le robot de 50 cm et
+  recale les scans sur ce déplacement : il affiche l'orientation réelle du LiDAR sur le robot (`LiDAR yaw ... deg`).
+  Si elle n'est pas nulle, ajouter `lidar_yaw:=<valeur en radians affichée>` à toutes les commandes avec `lidar:=true`
+  ou `feedback:=lidar` (ou remettre le LiDAR droit sur son support).
 - **Contrôle de cohérence** : si la pose LiDAR ne parcourt pas la même distance que l'odométrie (rapport hors de
   0,8-1,25 après 0,5 m), elle est retirée et l'erreur est affichée (§ 9.8). **Ne jamais lancer `feedback:=lidar`
   tant que l'essai 1 (vérification) n'a pas montré une pose LiDAR proche de l'odométrie.**

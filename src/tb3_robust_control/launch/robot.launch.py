@@ -26,10 +26,10 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription, LogInfo,
-                            OpaqueFunction)
+from launch.actions import (DeclareLaunchArgument, GroupAction, IncludeLaunchDescription,
+                            LogInfo, OpaqueFunction)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch_ros.actions import Node
+from launch_ros.actions import Node, SetRemap
 from tb3_robust_control.trajectories import make_trajectory
 import yaml
 
@@ -44,6 +44,8 @@ ARGUMENTS = [
      'by the odometry (true) or the commanded one (false, better when the odometry is noisy)'),
     ('lidar', 'false', 'LiDAR SLAM (slam_toolbox): pose that sees the robot slide, logged as the '
      'true pose'),
+    ('lidar_yaw', '0.0', 'yaw of the LiDAR on the robot [rad] if it is mounted rotated (measured '
+     'with check_lidar_scale): the scan is turned back before the SLAM'),
     ('feedback', 'odom', 'pose used by the controller: odom (wheels + IMU) | lidar (LiDAR SLAM, '
      'implies lidar:=true)'),
     ('max_error', '0.3', 'safety: stop when the measured tracking error exceeds this value [m]'),
@@ -132,13 +134,19 @@ def launch_setup(context):
              }]),
     ]
     if lidar:
+        lidar_yaw = float(arg['lidar_yaw'])
+        slam = IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(
+                get_package_share_directory('slam_toolbox'), 'launch', 'online_async_launch.py')),
+            launch_arguments={'use_sim_time': 'false', 'slam_params_file': os.path.join(
+                pkg, 'config', 'slam_lidar.yaml')}.items())
+        if lidar_yaw != 0.0:
+            # LiDAR mounted rotated: the SLAM reads the scan turned back by scan_rotate_node
+            slam = GroupAction([SetRemap(src='/scan', dst='/scan_rotated'), slam])
+            actions.append(Node(package='tb3_robust_control', executable='scan_rotate_node',
+                                output='screen', parameters=[{'yaw': lidar_yaw}]))
         actions += [
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(os.path.join(
-                    get_package_share_directory('slam_toolbox'), 'launch',
-                    'online_async_launch.py')),
-                launch_arguments={'use_sim_time': 'false', 'slam_params_file': os.path.join(
-                    pkg, 'config', 'slam_lidar.yaml')}.items()),
+            slam,
             Node(package='tb3_robust_control', executable='lidar_pose_node', output='screen',
                  parameters=[spawn]),
         ]
