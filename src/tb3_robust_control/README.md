@@ -179,7 +179,7 @@ ros2 run tb3_robust_control run_experiments \
 
 Runs every pair without GUI (real time: ~3 min per 180 s run), prints a metrics table and saves
 `summary.csv`. Compare figure-eight runs with `plot_results <dir>/*_figure8_*.csv`
-(the summary table is not a trajectory log).
+(the summary table is not a trajectory log)
 
 Compare constant and turbulent wind against a nominal run on the same slippery floor:
 
