@@ -26,8 +26,10 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, GroupAction, IncludeLaunchDescription,
-                            LogInfo, OpaqueFunction)
+from datetime import datetime
+
+from launch.actions import (DeclareLaunchArgument, ExecuteProcess, GroupAction,
+                            IncludeLaunchDescription, LogInfo, OpaqueFunction)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node, SetRemap
 from tb3_robust_control.trajectories import make_trajectory
@@ -53,6 +55,8 @@ ARGUMENTS = [
     ('watchdog', 'true', 'send the commands through the watchdog running on the robot '
      '(/cmd_vel_watchdog); false = directly on /cmd_vel as TwistStamped (Jazzy driver only, no '
      'protection against Wi-Fi loss)'),
+    ('record', 'false', 'record /scan, /odom, /imu, /tf, /tf_static and the commands in a rosbag '
+     '(<log_dir>/<run_name>_<date>_bag), e.g. to tune the LiDAR SLAM offline'),
     ('rviz', 'true', 'start RViz'),
     ('plot', 'false', 'open result curves and save a PNG when tracking finishes'),
     ('log_dir', '~/rnc_results', 'directory of the CSV/JSON run logs'),
@@ -149,6 +153,14 @@ def launch_setup(context):
             slam,
             Node(package='tb3_robust_control', executable='lidar_pose_node', output='screen',
                  parameters=[spawn]),
+        ]
+    if arg['record'].lower() == 'true':
+        bag = os.path.join(os.path.expanduser(arg['log_dir']),
+                           f"{arg['run_name'] or 'run'}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_bag")
+        actions += [
+            LogInfo(msg=f'[tb3_robust_control] recording {bag}'),
+            ExecuteProcess(cmd=['ros2', 'bag', 'record', '-o', bag, '/scan', '/odom', '/imu',
+                                '/tf', '/tf_static', '/joint_states', cmd_out], output='log'),
         ]
     if arg['rviz'].lower() == 'true':
         actions.append(Node(package='rviz2', executable='rviz2', output='log',
