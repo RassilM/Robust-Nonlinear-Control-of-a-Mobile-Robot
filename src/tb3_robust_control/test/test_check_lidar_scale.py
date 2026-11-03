@@ -75,15 +75,3 @@ def test_estimate_mounting_recovers_the_lidar_orientation(yaw_deg, scale):
     assert k == pytest.approx(scale, abs=0.05)
     assert score > 0.8
 
-
-def test_rotated_scan_turns_every_beam():
-    pytest.importorskip('sensor_msgs.msg')
-    from sensor_msgs.msg import LaserScan
-    from tb3_robust_control.scan_rotate_node import rotated
-    scan = LaserScan(angle_min=0.0, angle_max=math.radians(359), angle_increment=math.radians(1),
-                     range_min=0.12, range_max=3.5, ranges=[1.0] * 360)
-    out = rotated(scan, math.radians(120))
-    assert out.angle_min == pytest.approx(math.radians(120))
-    assert out.angle_max - out.angle_min == pytest.approx(scan.angle_max - scan.angle_min)
-    assert list(out.ranges) == list(scan.ranges)
-    assert rotated(scan, math.radians(200)).angle_min == pytest.approx(math.radians(-160))

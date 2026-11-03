@@ -13,10 +13,10 @@ the robot leaves the robot area, or when the odometry is lost for 0.5 s (Wi-Fi);
 the robot at any time.
 Only software disturbances can be injected (actuator, sensor): the scenarios with a force
 (`wind.*`) need Gazebo; push the robot by hand or use a fan instead. The wheel odometry and the
-IMU do not see the robot slide. With `lidar:=true`, slam_toolbox maps the room during the run
-and corrects the odometry with the LiDAR: this pose is logged as the true pose (x_true, ...),
-so pushes and wind are measured; with `feedback:=lidar` the controller also uses it, so it can
-correct them.
+IMU do not see the robot slide. With `lidar:=true`, lidar_pose_node matches every LiDAR scan
+with the previous ones, starting from the odometry: this pose is logged as the true pose
+(x_true, ...), so pushes and wind are measured; with `feedback:=lidar` the controller also uses
+it, so it can correct them.
 
 Run `ros2 launch tb3_robust_control robot.launch.py --show-args` for all arguments.
 """
@@ -28,10 +28,8 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from datetime import datetime
 
-from launch.actions import (DeclareLaunchArgument, ExecuteProcess, GroupAction,
-                            IncludeLaunchDescription, LogInfo, OpaqueFunction)
-from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch_ros.actions import Node, SetRemap
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction
+from launch_ros.actions import Node
 from tb3_robust_control.trajectories import make_trajectory
 import yaml
 
@@ -44,12 +42,12 @@ ARGUMENTS = [
     ('duration', '75.0', 'tracking duration [s] (one figure-eight lap = 75 s)'),
     ('measured_velocity', 'true', 'flatness controllers (inh_smc*, fbsmc): use the velocity measured '
      'by the odometry (true) or the commanded one (false, better when the odometry is noisy)'),
-    ('lidar', 'false', 'LiDAR SLAM (slam_toolbox): pose that sees the robot slide, logged as the '
-     'true pose'),
-    ('lidar_yaw', '0.0', 'yaw of the LiDAR on the robot [rad] if it is mounted rotated (measured '
-     'with check_lidar_scale): the scan is turned back before the SLAM'),
-    ('feedback', 'odom', 'pose used by the controller: odom (wheels + IMU) | lidar (LiDAR SLAM, '
-     'implies lidar:=true)'),
+    ('lidar', 'false', 'LiDAR localization (scan matching): pose that sees the robot slide, logged '
+     'as the true pose'),
+    ('lidar_yaw', '0.0', 'extra yaw of the LiDAR on the robot [rad] if it is mounted rotated '
+     '(measured with check_lidar_scale)'),
+    ('feedback', 'odom', 'pose used by the controller: odom (wheels + IMU) | lidar (LiDAR '
+     'localization, implies lidar:=true)'),
     ('max_error', '0.3', 'safety: stop when the measured tracking error exceeds this value [m]'),
     ('zone_margin', '0.2', 'safety: stop when the robot leaves the robot area by more than this [m]'),
     ('watchdog', 'true', 'send the commands through the watchdog running on the robot '
@@ -116,7 +114,7 @@ def launch_setup(context):
                  # feedback lidar: the pose already in the world frame (/ground_truth/odom)
                  'feedback': 'ground_truth' if arg['feedback'] == 'lidar' else 'odom',
                  'anchor_odom': True,
-                 # with the LiDAR, odom already has a parent (map, from slam_toolbox)
+                 # with the LiDAR, world -> odom comes from lidar_pose_node
                  'publish_world_tf': not lidar, **spawn}]),
         Node(package='tb3_robust_control', executable='controller_node', output='screen',
              parameters=[params_file, {
@@ -126,7 +124,7 @@ def launch_setup(context):
                  'trajectory': arg['trajectory'],
                  'duration': float(arg['duration']),
                  'scenario': scenario_name,
-                 'start_delay': 5.0 if lidar else 3.0,
+                 'start_delay': 4.0 if lidar else 3.0,
                  'publish_robot_tf': False,    # base_footprint is placed by the robot driver
                  'log_dir': arg['log_dir'],
                  'run_name': arg['run_name'],
@@ -138,22 +136,9 @@ def launch_setup(context):
              }]),
     ]
     if lidar:
-        lidar_yaw = float(arg['lidar_yaw'])
-        slam = IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(
-                get_package_share_directory('slam_toolbox'), 'launch', 'online_async_launch.py')),
-            launch_arguments={'use_sim_time': 'false', 'slam_params_file': os.path.join(
-                pkg, 'config', 'slam_lidar.yaml')}.items())
-        if lidar_yaw != 0.0:
-            # LiDAR mounted rotated: the SLAM reads the scan turned back by scan_rotate_node
-            slam = GroupAction([SetRemap(src='/scan', dst='/scan_rotated'), slam])
-            actions.append(Node(package='tb3_robust_control', executable='scan_rotate_node',
-                                output='screen', parameters=[{'yaw': lidar_yaw}]))
-        actions += [
-            slam,
-            Node(package='tb3_robust_control', executable='lidar_pose_node', output='screen',
-                 parameters=[spawn]),
-        ]
+        actions.append(Node(package='tb3_robust_control', executable='lidar_pose_node',
+                            output='screen',
+                            parameters=[{**spawn, 'lidar_yaw': float(arg['lidar_yaw'])}]))
     if arg['record'].lower() == 'true':
         bag = os.path.join(os.path.expanduser(arg['log_dir']),
                            f"{arg['run_name'] or 'run'}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_bag")

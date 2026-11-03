@@ -277,12 +277,15 @@ ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
   stands. Odometry does not see the robot slide: pushes and wind are neither measured nor corrected without an
   external pose measurement. The scenarios with a Gazebo force are refused; software disturbances work as in
   simulation.
-- **LiDAR** (`lidar:=true`): slam_toolbox (`config/slam_lidar.yaml`) maps the room during the run and corrects
-  the odometry with the LDS-01 scans; `lidar_pose_node` anchors this pose on the start of the reference and
-  publishes it on `/ground_truth/odom`, so it is logged as the true pose: slips (pushes, fan) are measured. With
-  `feedback:=lidar` the controller uses it and corrects them. Rehearsal on a simulated robot with a LiDAR (two
-  10 cm slides): residual error ~10 cm with the odometry feedback, back within 6 mm in less than 5 s with the
-  LiDAR feedback; the SLAM pose drifts by ~2-3 cm per minute (no loop closure).
+- **LiDAR** (`lidar:=true`): `lidar_pose_node` matches every scan (5 Hz) with recent keyframes by ICP, starting
+  from the wheel odometry (`lidar_localization.py`), anchors this pose on the start of the reference and publishes
+  it on `/ground_truth/odom`, so it is logged as the true pose: slips (pushes, fan) are measured. With
+  `feedback:=lidar` the controller uses it and corrects them. On a lap recorded on the robot of the project
+  (`record:=true`), the LiDAR pose moves 0.95 times the odometry distance, like the tape measure (47 cm for 50 cm);
+  slam_toolbox, processing a scan every 2-10 cm, moved only 0.5-0.6 times the real distance. Rehearsal on a
+  simulated robot with a LiDAR and two 10 cm slides: LiDAR pose within 5-6 mm on average; with the odometry
+  feedback the robot stays 8-10 cm off after a push, with the LiDAR feedback it is back within ~4 mm in 8-12 s.
+  `check_lidar_scale` checks the LiDAR against the odometry and a tape measure (50 cm straight move).
 - **`identify_robot`**: open-loop steps (turns on the spot up to 2 rad/s, ±20 cm forward/backward), then a fit of
   delay, first-order lag, acceleration limit and gain on each channel, and an offline simulation of `inh_smc` and
   `inh_smc_tuned` with this actuation (`offline_sim`, with the odometry rate). A controller reported unstable must

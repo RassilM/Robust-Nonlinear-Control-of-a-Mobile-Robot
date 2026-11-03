@@ -1,100 +1,99 @@
-"""Anchoring of the LiDAR SLAM pose on the start of the reference (no ROS graph needed)."""
+"""LiDAR localization by scan matching, and the consistency check of lidar_pose_node."""
 
 import math
 from types import SimpleNamespace
 
 import pytest
 
-pytest.importorskip('rclpy')
-pytest.importorskip('tf2_ros')
+pytest.importorskip('scipy')
 
-from tb3_robust_control.disturbance_node import relative_pose  # noqa: E402
-from tb3_robust_control.lidar_pose_node import compose, LidarPoseNode  # noqa: E402
+from tb3_robust_control.lidar_localization import (compose, inverse,  # noqa: E402
+                                                   LidarLocalization, scan_to_points)
+
+LIDAR = (-0.032, 0.0, 0.0)
 
 
-def test_compose_inverts_relative_pose():
+def _box(x0, y0, x1, y1):
+    return [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]
+
+
+WALLS = (_box(-2.0, -1.6, 2.3, 1.9) + _box(1.3, 0.9, 1.9, 1.5) + _box(-1.8, -1.4, -1.1, -0.8)
+         + _box(0.6, -1.5, 0.8, -1.3) + _box(-1.9, 1.0, -1.5, 1.8))
+
+
+def _scan_points(robot_pose):
+    """LDS-01-like scan (360 beams, 3.5 m) of the furnished room, as points in the robot frame."""
+    sx, sy, sth = compose(robot_pose, LIDAR)
+    ranges = []
+    for k in range(360):
+        a = sth + math.radians(k)
+        dx, dy = math.cos(a), math.sin(a)
+        best = math.inf
+        for (ax, ay), (bx, by) in WALLS:
+            ex, ey = bx - ax, by - ay
+            den = dx * ey - dy * ex
+            if abs(den) < 1e-12:
+                continue
+            t = ((ax - sx) * ey - (ay - sy) * ex) / den
+            u = ((ax - sx) * dy - (ay - sy) * dx) / den
+            if t > 0 and 0 <= u <= 1:
+                best = min(best, t)
+        ranges.append(best + 0.005 * math.sin(7 * k) if best < 3.5 else 0.0)
+    return scan_to_points(ranges, 0.0, math.radians(1.0), 0.12, 3.5, LIDAR)
+
+
+def _run(true_poses, odom_poses):
+    loc = LidarLocalization()
+    start_true = true_poses[0]
+    for t, o in zip(true_poses, odom_poses):
+        pose = loc.update(_scan_points(t), o)
+    return loc, pose, compose(inverse(start_true), true_poses[-1])
+
+
+def test_compose_and_inverse():
     a, b = (0.4, -1.2, 2.5), (1.0, 0.3, -2.9)
-    assert compose(a, relative_pose(a, b)) == pytest.approx(b)
+    assert compose(a, compose(inverse(a), b)) == pytest.approx(b)
 
 
-class Harness:
-    """LidarPoseNode callbacks with a scripted SLAM transform and captured outputs."""
-
-    def __init__(self, spawn=(0.0, 0.0, 0.983)):
-        self.spawn, self.origin, self.rest_since, self.twist = spawn, None, None, (0.0, 0.0)
-        self.map_frame, self.base_frame, self.waiting_logged = 'map', 'base_footprint', 0
-        self.time, self.pose, self.published, self.transforms = 0.0, None, [], []
-        self.odom_xy, self.window, self.moved, self.inconsistent = None, None, [0.0, 0.0], False
-        self.pub = SimpleNamespace(publish=self.published.append)
-        self.static_tf = SimpleNamespace(sendTransform=self.transforms.append)
-
-    def get_clock(self):
-        from builtin_interfaces.msg import Time
-        return SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=int(self.time * 1e9),
-                                                           to_msg=Time))
-
-    def get_logger(self):
-        return SimpleNamespace(info=lambda text: None, error=lambda text: None)
-
-    def _map_pose(self):
-        return None if self.pose is None else (*self.pose, None)
-
-    _on_odom = LidarPoseNode._on_odom
-    _step = LidarPoseNode._step
-    _consistent = LidarPoseNode._consistent
-    _publish_world_tf = LidarPoseNode._publish_world_tf
+def _straight(n=30, step=0.02, start=(0.3, -0.2, 0.4)):
+    return [compose(start, (step * k, 0.0, 0.0)) for k in range(n)]
 
 
-def _odom(v, w, x=0.0, y=0.0):
-    return SimpleNamespace(
-        twist=SimpleNamespace(twist=SimpleNamespace(linear=SimpleNamespace(x=v),
-                                                    angular=SimpleNamespace(z=w))),
-        pose=SimpleNamespace(pose=SimpleNamespace(position=SimpleNamespace(x=x, y=y))))
+def test_localization_follows_the_motion():
+    true = _straight()
+    loc, pose, expected = _run(true, true)
+    assert pose == pytest.approx(expected, abs=0.01)
+    assert loc.rejected == 0
 
 
-def _yaw(q):
-    return 2 * math.atan2(q.z, q.w)
+def test_localization_sees_a_slide_that_the_odometry_misses():
+    """The robot is pushed 10 cm to its left while the wheels only see the forward motion."""
+    odom = _straight()
+    true = [compose(p, (0.0, min(max(k - 10, 0), 10) * 0.01, 0.0)) for k, p in enumerate(odom)]
+    _, pose, expected = _run(true, odom)
+    assert expected[1] == pytest.approx(0.10, abs=1e-9)
+    assert pose[:2] == pytest.approx(expected[:2], abs=0.02)
 
 
-def test_lidar_pose_is_anchored_at_rest_on_the_start_of_the_reference():
-    node = Harness()
-    node.pose = (1.0, 2.0, 0.5)
-    node._on_odom(_odom(0.1, 0.0))          # moving: no anchoring
-    node.time = 1.0
-    node._step()
-    assert node.origin is None and not node.published
-    node._on_odom(_odom(0.0, 0.0))          # at rest since t = 1 s
-    node.time = 1.5
-    node._step()
-    assert node.origin == (1.0, 2.0, 0.5)
-    pose = node.published[-1].pose.pose
-    assert (pose.position.x, pose.position.y, _yaw(pose.orientation)) == pytest.approx(node.spawn)
-    # 10 cm sideways in the map (a push) -> 10 cm sideways from the start pose in the world
-    node.pose = (1.0 - 0.1 * math.sin(0.5), 2.0 + 0.1 * math.cos(0.5), 0.5)
-    node._step()
-    pose = node.published[-1].pose.pose
-    assert (pose.position.x, pose.position.y) == pytest.approx(
-        (-0.1 * math.sin(0.983), 0.1 * math.cos(0.983)))
-    # world -> map transform maps the anchored map pose onto the start of the reference
-    tf = node.transforms[-1].transform
-    assert compose((tf.translation.x, tf.translation.y, _yaw(tf.rotation)),
-                   node.origin) == pytest.approx(node.spawn)
+def test_localization_corrects_an_odometry_that_overestimates_the_distance():
+    """On the real robot the wheels measured 50 cm for 47 cm."""
+    true = _straight()
+    odom = [compose(true[0], (1.06 * 0.02 * k, 0.0, 0.0)) for k in range(30)]
+    _, pose, expected = _run(true, odom)
+    assert math.hypot(*pose[:2]) == pytest.approx(math.hypot(*expected[:2]), abs=0.015)
 
 
 @pytest.mark.parametrize('scale, published', [(1.0, True), (1.1, True), (0.6, False)])
 def test_lidar_pose_is_withdrawn_when_it_disagrees_with_the_odometry(scale, published):
-    """The real LDS-01 pose once moved 60 % of the odometry distance: it must not be used."""
-    node = Harness()
-    node.pose = (0.0, 0.0, 0.0)
-    node._on_odom(_odom(0.0, 0.0))
-    node.time = 0.5
-    node._step()                                   # anchored at rest
-    for k in range(1, 300):                        # 10 s at 0.12 m/s along x
-        node.time = 0.5 + k / 30
+    pytest.importorskip('rclpy')
+    from tb3_robust_control.lidar_pose_node import LidarPoseNode
+    node = SimpleNamespace(window=None, moved=[0.0, 0.0], inconsistent=False, time=0.0,
+                           get_logger=lambda: SimpleNamespace(error=lambda text: None))
+    node._now = lambda: node.time
+    ok = True
+    for k in range(300):                        # 10 s at 0.12 m/s along x
+        node.time = k / 30
         d = 0.12 * k / 30
-        node._on_odom(_odom(0.12, 0.0, x=d))
-        node.pose = (scale * d, 0.0, 0.0)
-        node._step()
+        ok = LidarPoseNode._consistent(node, (d, 0.0), (scale * d, 0.0)) and ok
+    assert ok is published
     assert node.inconsistent is not published
-    last = node.published[-1].pose.pose.position
-    assert (math.hypot(last.x, last.y) > 0.9 * scale * 1.19) is published

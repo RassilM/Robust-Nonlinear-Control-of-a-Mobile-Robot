@@ -649,10 +649,16 @@ poussée (`wind_*`, `push_lateral`, `combined`) sont refusés : la force est app
 
 ### 9.7 Poussées et vent : localisation LiDAR
 
-L'odométrie ne voit pas le robot glisser. Avec `lidar:=true`, `slam_toolbox` construit la carte de la pièce pendant
-l'essai (elle part de la position du robot au départ) et recale l'odométrie sur les murs avec le LiDAR. Cette pose
-est enregistrée comme position « vraie » (colonnes `*_true` du CSV, chemin vrai dans RViz) : les poussées et le vent
-sont **mesurés**. Avec `feedback:=lidar`, le contrôleur l'utilise aussi : il peut alors les **corriger**.
+L'odométrie ne voit pas le robot glisser. Avec `lidar:=true`, chaque scan du LiDAR (5 par seconde) est recalé sur
+les scans précédents en partant de l'odométrie (nœud `lidar_pose_node`) : on obtient la position du robot par rapport
+aux murs et aux meubles, depuis sa position au départ. Cette pose est enregistrée comme position « vraie » (colonnes
+`*_true` du CSV, robot dans RViz) : les poussées et le vent sont **mesurés**. Avec `feedback:=lidar`, le contrôleur
+l'utilise aussi : il peut alors les **corriger**.
+
+Validation sur un tour enregistré sur le robot du projet (`record:=true`, rejoué sur le PC) : la pose LiDAR parcourt
+0,95 fois la distance de l'odométrie, comme le mètre ruban (47 cm pour 50 cm d'odométrie), avec moins de 8 cm
+d'écart au pire et 1 cm au retour au départ. `slam_toolbox` avait été essayé d'abord : en traitant un scan tous les
+2 à 10 cm, sa pose n'avançait que de 0,5 à 0,6 fois la distance réelle.
 
 ```bash
 # 1. Vérification sans perturbation : la pose LiDAR et l'odométrie doivent rester à 1-2 cm l'une de l'autre
@@ -672,7 +678,7 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
 - **Pendant l'essai, rester à l'écart** : le LiDAR voit les jambes des personnes qui bougent autour du robot, ce qui
   perturbe le recalage.
 - La pièce doit avoir des murs et des meubles à moins de 3,5 m (portée du LDS-01).
-- Le robot démarre 5 s après le lancement (le temps que le SLAM démarre). Les arrêts de sécurité restent actifs.
+- Le robot démarre 4 s après le lancement. Les arrêts de sécurité restent actifs.
 - **LiDAR monté tourné** : `ros2 run tb3_robust_control check_lidar_scale` fait avancer le robot de 50 cm et
   recale les scans sur ce déplacement : il affiche l'orientation réelle du LiDAR sur le robot (`LiDAR yaw ... deg`).
   Si elle n'est pas nulle, ajouter `lidar_yaw:=<valeur en radians affichée>` à toutes les commandes avec `lidar:=true`
@@ -680,13 +686,12 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
 - **Contrôle de cohérence** : si la pose LiDAR ne parcourt pas la même distance que l'odométrie (rapport hors de
   0,8-1,25 après 0,5 m), elle est retirée et l'erreur est affichée (§ 9.8). **Ne jamais lancer `feedback:=lidar`
   tant que l'essai 1 (vérification) n'a pas montré une pose LiDAR proche de l'odométrie.**
-- **Limites** : le LiDAR tourne à 5 Hz et la pose a une précision de l'ordre du centimètre ; sans fermeture de
-  boucle, elle dérive lentement (environ 2-3 cm par minute lors de la répétition sur robot simulé). Elle reste
-  bien meilleure que l'odométrie dès que le robot glisse.
+- **Limites** : le LiDAR tourne à 5 Hz ; la pose est recalée sur les derniers scans (pas de carte globale), elle peut
+  donc dériver lentement sur de longs essais. Elle reste bien meilleure que l'odométrie dès que le robot glisse.
 
-Répétition sur un robot simulé avec LiDAR (deux glissements de 10 cm) : avec `lidar:=true`, l'écart réel restait
-d'environ 10 cm après la première poussée (le contrôleur ne la voit pas) ; avec `feedback:=lidar`, le robot était
-revenu à 6 mm de la trajectoire en moins de 5 s.
+Répétition sur un robot simulé avec LiDAR (deux glissements de 10 cm) : pose LiDAR à 5-6 mm en moyenne de la position
+réelle ; avec `lidar:=true`, le robot restait à 8-10 cm de la trajectoire après une poussée (le contrôleur ne la voit
+pas) ; avec `feedback:=lidar`, il revenait à environ 4 mm de la trajectoire en 8 à 12 s.
 
 ### 9.8 Dépannage sur le robot réel
 
