@@ -1,7 +1,7 @@
 """ROS 2 node: injects disturbances and noise between the controller and the robot.
 
     controller --/cmd_vel_nominal--> [actuator disturbances] --/cmd_vel--> Gazebo
-    controller <--/odom_measured---- [sensor noise]         <--/ground_truth/odom or /odom-- Gazebo
+    controller <--/odom_measured---- [sensor noise]  <--/ground_truth/odom, /odom or /lidar/odom--
                                      [wind gust] --/world/<w>/wrench/persistent--> Gazebo
 
 Every disturbance is configured with ROS parameters (see config/scenarios/*.yaml) and is
@@ -13,8 +13,9 @@ Actuator side (what the robot really executes):
     w = gain_w * w_nom + ... (same for w)
     then a pure delay `delay` [s] and a first-order lag of time constant `lag_tau` [s].
 Sensor side (what the controller sees): the pose comes from the true pose of the robot
-(`feedback: ground_truth`, like a motion capture system) or from the wheel odometry
-(`feedback: odom`, which drifts like on the real robot), plus Gaussian noise on x, y, yaw,
+(`feedback: ground_truth`, like a motion capture system), from the wheel odometry
+(`feedback: odom`, which drifts like on the real robot) or from the LiDAR localization of
+lidar_pose_node (`feedback: lidar`, /lidar/odom), plus Gaussian noise on x, y, yaw,
 v, w, a constant position bias and a yaw drift growing linearly in time.
 With `anchor_odom: true` (real robot), the first odometry pose is taken as the spawn pose,
 i.e. the start of the reference: the run starts wherever the robot has been placed.
@@ -113,13 +114,18 @@ class DisturbanceInjectorNode(Node):
         if self.p['feedback'] == 'ground_truth':
             self.create_subscription(Odometry, '/ground_truth/odom',
                                      lambda msg: self._on_pose(msg, in_world_frame=True), 10)
-        elif self.p['feedback'] == 'odom':
-            self.create_subscription(Odometry, '/odom',
-                                     lambda msg: self._on_pose(msg, in_world_frame=False), 10)
-            # Physical forces use the true heading even when wheel odometry drifts.
+        elif self.p['feedback'] in ('odom', 'lidar'):
+            if self.p['feedback'] == 'odom':
+                self.create_subscription(Odometry, '/odom',
+                                         lambda msg: self._on_pose(msg, in_world_frame=False), 10)
+            else:   # LiDAR localization (lidar_pose_node), already in the world frame
+                self.create_subscription(Odometry, '/lidar/odom',
+                                         lambda msg: self._on_pose(msg, in_world_frame=True,
+                                                                   true_pose=False), 10)
+            # Physical forces use the true heading even when the measured pose drifts.
             self.create_subscription(Odometry, '/ground_truth/odom', self._on_true_pose, 10)
         else:
-            raise ValueError("feedback must be 'ground_truth' or 'odom'")
+            raise ValueError("feedback must be 'ground_truth', 'odom' or 'lidar'")
 
         self.nominal = (0.0, 0.0)
         self.last_nominal_time = None
@@ -300,7 +306,7 @@ class DisturbanceInjectorNode(Node):
     def _on_true_pose(self, msg: Odometry):
         self.robot_yaw = yaw_from_quaternion(msg.pose.pose.orientation)
 
-    def _on_pose(self, msg: Odometry, in_world_frame: bool):
+    def _on_pose(self, msg: Odometry, in_world_frame: bool, true_pose: bool = True):
         """Express the pose in the world frame and add measurement errors.
 
         The wheel odometry starts at the spawn pose; the ground truth is already in the
@@ -325,7 +331,7 @@ class DisturbanceInjectorNode(Node):
         x = x0 + c * px - s * py + a['sensor.pos_bias_x']
         y = y0 + s * px + c * py + a['sensor.pos_bias_y']
         yaw = yaw0 + pyaw
-        if in_world_frame:
+        if in_world_frame and true_pose:
             self._on_true_pose(msg)
         yaw += a['sensor.yaw_drift_rate'] * t
         v, w = msg.twist.twist.linear.x, msg.twist.twist.angular.z

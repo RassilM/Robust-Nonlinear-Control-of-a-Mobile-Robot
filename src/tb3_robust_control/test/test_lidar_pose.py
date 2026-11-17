@@ -97,3 +97,25 @@ def test_lidar_pose_is_withdrawn_when_it_disagrees_with_the_odometry(scale, publ
         ok = LidarPoseNode._consistent(node, (d, 0.0), (scale * d, 0.0)) and ok
     assert ok is published
     assert node.inconsistent is not published
+
+
+def test_imu_odometry_integrates_the_wheel_speed_along_the_imu_heading():
+    """Simulation: Gazebo's DiffDrive heading drifts when the wheels slip; the prior of the
+    LiDAR matching is rebuilt like the real TurtleBot3 driver does (wheel speed, IMU heading)."""
+    pytest.importorskip('rclpy')
+    from tb3_robust_control.lidar_pose_node import LidarPoseNode
+    node = SimpleNamespace(imu_odometry=True, imu_yaw=math.pi / 2, odom=[], twist=(0.0, 0.0),
+                           rest_since=None, _now=lambda: 0.0, _publish=lambda: None)
+
+    def odom(t, v, yaw_wheels):
+        p = SimpleNamespace(position=SimpleNamespace(x=9.0, y=9.0),
+                            orientation=SimpleNamespace(x=0.0, y=0.0, z=math.sin(yaw_wheels / 2),
+                                                        w=math.cos(yaw_wheels / 2)))
+        return SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=t, nanosec=0)),
+                               pose=SimpleNamespace(pose=p),
+                               twist=SimpleNamespace(twist=SimpleNamespace(
+                                   linear=SimpleNamespace(x=v), angular=SimpleNamespace(z=0.0))))
+    for t in range(3):
+        LidarPoseNode._on_odom(node, odom(t, 0.1, yaw_wheels=0.3))    # wheel heading is wrong
+    t, x, y, yaw = node.odom[-1]
+    assert (x, y, yaw) == pytest.approx((0.0, 0.2, math.pi / 2))      # 2 s at 0.1 m/s along +y

@@ -269,3 +269,13 @@ def test_controller_safety_is_off_by_default():
     ref = SimpleNamespace(x=0.0, y=0.0)
     assert controller_module.TrackingControllerNode._safety_violation(
         node, RobotState(5.0, 5.0, 0.0), ref) is None
+
+
+def test_lidar_feedback_is_passed_on_without_changing_the_physical_heading():
+    """feedback: lidar - the LiDAR pose (/lidar/odom) is already in the world frame; the heading
+    used for robot-frame forces stays the true one."""
+    node = InjectorHarness(**{'feedback': 'lidar'})
+    node.robot_yaw = 0.3
+    node._on_pose(_odom(0.4, -0.2, 1.1), in_world_frame=True, true_pose=False)
+    assert _measured(node) == pytest.approx((0.4, -0.2, 1.1))
+    assert node.robot_yaw == 0.3

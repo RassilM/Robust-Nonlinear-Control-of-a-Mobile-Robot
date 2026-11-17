@@ -337,6 +337,42 @@ ros2 launch tb3_robust_control simulation.launch.py \
     wheel_friction:=0.5 x0:=0.2 yaw0:=0.3
 ```
 
+### 4.6 Localisation par LiDAR (comme sur le robot réel)
+
+Avec `feedback:=lidar`, le contrôleur n'utilise plus la position exacte de Gazebo mais la **localisation par LiDAR**
+du robot réel (§ 9.7) : le LiDAR simulé (LDS-01 : 360 points, 5 Hz, 0,12-3,5 m, bruit 1 cm) est recalé sur les scans
+précédents, en partant de l'odométrie. Comme sur le vrai robot, le cap de cette odométrie vient de l'IMU. La position
+exacte de Gazebo reste enregistrée (colonnes `*_true`) : le CSV donne à la fois l'erreur de la localisation
+(`*_meas` - `*_true`) et la vraie erreur de suivi.
+
+```bash
+ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned feedback:=lidar
+# Comparer les trois sources de position sur une même perturbation
+ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned scenario:=wind_gust feedback:=ground_truth
+ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned scenario:=wind_gust feedback:=odom
+ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned scenario:=wind_gust feedback:=lidar
+```
+
+Résultats (`inh_smc_tuned`, figure en huit ; erreur réelle mesurée par Gazebo) :
+
+| Scénario | Position utilisée | Erreur de cette position | Erreur réelle (RMSE) | Après la perturbation |
+|---|---|---|---|---|
+| nominal | LiDAR | 6 mm en moyenne | 7 mm | — |
+| rafale 20 N (100 s) | exacte (`ground_truth`) | 0 | 58 mm | sous 1 cm en 5,5 s |
+| | roues (`odom`) | 45 cm à la fin | 238 mm | **ne revient jamais** (il ne voit pas qu'il a glissé) |
+| | LiDAR | 6 mm en moyenne | 44 mm | sous 1 cm en 4,5 s |
+| vent constant 5 N, `wheel_friction:=0.3` (75 s) | exacte | 0 | 28 mm | — |
+| | roues | 108 mm à la fin | 79 mm | dérive |
+| | LiDAR | 5 mm en moyenne | 88 mm | 3 à 9 mm sur les 30 dernières secondes |
+
+Sous un glissement continu, la localisation reste juste (5 mm), mais le suivi est moins bon qu'avec la position exacte
+pendant les glissements : entre deux scans (0,2 s), la position est prolongée par l'odométrie, qui ne voit pas le
+glissement, puis corrigée par à-coups.
+
+> Le LiDAR simulé est calculé par rendu 3D. Sans fenêtre Gazebo (`gui:=false`), ce rendu peut se faire sur le
+> processeur : la simulation ralentit si la machine est chargée (navigateur, plusieurs simulations en parallèle).
+> Les résultats ne changent pas (tout est cadencé sur l'horloge simulée), seule la durée réelle augmente.
+
 ---
 
 ## 5. Voir et comparer les résultats

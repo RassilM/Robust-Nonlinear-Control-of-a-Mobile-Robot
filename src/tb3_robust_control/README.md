@@ -72,7 +72,7 @@ Use `--save report.png --no-show` to export without a window, or pass CSV files 
 | `world` | `room` | `room` (furnished bedroom), `empty` (floor grid only) or a path to an SDF world named `rnc_world` |
 | `scenario` | `nominal` | a file of `config/scenarios/` (without `.yaml`) or a path to your own YAML |
 | `duration` | `180.0` | tracking duration [s] |
-| `feedback` | `ground_truth` | pose used by the controller: `ground_truth` (motion-capture-like) or `odom` (wheel odometry) |
+| `feedback` | `ground_truth` | pose used by the controller: `ground_truth` (motion-capture-like), `odom` (wheel odometry) or `lidar` (LiDAR scan matching, as on the real robot) |
 | `x0`, `y0`, `yaw0` | `0.0` | offset of the robot from the start pose of the reference (initial-error tests) |
 | `wheel_friction` | `1.0` | wheel/floor friction coefficient (lower = more slip) |
 | `saturation` | `diamond` | `diamond` (wheel-speed limits), `box` (independent v / ω, as in the paper), `none` |
@@ -169,6 +169,26 @@ New scenario files require a rebuild with `colcon build --packages-select tb3_ro
 > make it slide (10 N → 3 cm, 20 N → 15 cm deviation on the figure-eight). The wheel odometry of Gazebo
 > drifts by ~3 % in heading (cylinder-wheel contact), as a real odometry would: with `feedback:=odom` the
 > controller tracks the odometry well, but the true pose slowly diverges.
+
+**LiDAR localization in simulation** (`feedback:=lidar`): the simulated LDS-01 (`/scan`, 360 beams, 5 Hz,
+rendered by the Sensors system of the worlds) feeds `lidar_pose_node`, the same scan matching as on the real
+robot, with the prior odometry rebuilt from the wheel speed and the IMU heading as the real TurtleBot3 driver
+does (Gazebo's DiffDrive heading drifts when the wheels slip). The Gazebo true pose is still logged, so a run
+gives both the localization error and the real tracking error. `inh_smc_tuned`, figure-eight:
+
+| Scenario | Feedback | Pose error | Real RMSE | After the disturbance |
+|---|---|---|---|---|
+| nominal | lidar | 6 mm mean | 7 mm | – |
+| `wind_gust` (20 N, 2 s) | ground_truth | 0 | 58 mm | below 1 cm in 5.5 s |
+| | odom | 45 cm at the end | 238 mm | never back (the slide is not seen) |
+| | lidar | 6 mm mean | 44 mm | below 1 cm in 4.5 s |
+| `wind_constant` 5 N, `wheel_friction:=0.3` | ground_truth | 0 | 28 mm | – |
+| | odom | 108 mm at the end | 79 mm | drifts |
+| | lidar | 5 mm mean | 88 mm | 3-9 mm over the last 30 s |
+
+Under a continuous slide the localization stays accurate, but between two scans (0.2 s) the pose is predicted
+by the odometry, which misses the slide, and corrected by steps: tracking is worse than with the true pose
+while the robot slides.
 
 ## Batch experiments
 
@@ -279,7 +299,7 @@ ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
   simulation.
 - **LiDAR** (`lidar:=true`): `lidar_pose_node` matches every scan (5 Hz) with recent keyframes by ICP, starting
   from the wheel odometry (`lidar_localization.py`), anchors this pose on the start of the reference and publishes
-  it on `/ground_truth/odom`, so it is logged as the true pose: slips (pushes, fan) are measured. With
+  it on `/lidar/odom`, which the controller logs as the true pose: slips (pushes, fan) are measured. With
   `feedback:=lidar` the controller uses it and corrects them. On a lap recorded on the robot of the project
   (`record:=true`), the LiDAR pose moves 0.95 times the odometry distance, like the tape measure (47 cm for 50 cm);
   slam_toolbox, processing a scan every 2-10 cm, moved only 0.5-0.6 times the real distance. Rehearsal on a

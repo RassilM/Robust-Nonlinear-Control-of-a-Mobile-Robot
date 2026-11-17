@@ -43,7 +43,9 @@ ARGUMENTS = [
     ('y0', '0.0', 'initial y offset of the robot from the start of the reference [m]'),
     ('yaw0', '0.0', 'initial heading offset of the robot from the reference heading [rad]'),
     ('feedback', 'ground_truth', 'pose used by the controller: ground_truth (motion-capture-like) '
-     '| odom (wheel odometry, drifts like on the real robot)'),
+     '| odom (wheel odometry, drifts like on the real robot) | lidar (LiDAR scan matching, as on '
+     'the real robot with feedback:=lidar)'),
+    ('lidar_keyframes', '10', 'feedback:=lidar: number of keyframes of the local map'),
     ('wheel_friction', '1.0', 'wheel/floor friction coefficient (lower = more slip)'),
     ('saturation', 'diamond', 'diamond (wheel-speed limits) | box (as in the paper) | none'),
     ('log_dir', '~/rnc_results', 'directory of the CSV/JSON run logs'),
@@ -181,6 +183,15 @@ def launch_setup(context):
              parameters=[scenario_file, {'use_sim_time': True, 'feedback': arg['feedback'],
                                          'spawn_x': x0, 'spawn_y': y0, 'spawn_yaw': yaw0}]),
     ]
+    if arg['feedback'] == 'lidar':
+        # Same LiDAR localization as on the real robot, from the simulated LDS-01 (/scan) and
+        # the wheel odometry; RViz keeps showing the robot at its true pose.
+        actions.append(Node(package='tb3_robust_control', executable='lidar_pose_node',
+                            output='screen',
+                            parameters=[{'use_sim_time': True, 'publish_tf': False,
+                                         'imu_odometry': True,   # heading from the IMU
+                                         'keyframes': int(arg['lidar_keyframes']),
+                                         'spawn_x': x0, 'spawn_y': y0, 'spawn_yaw': yaw0}]))
     controller = Node(
         package='tb3_robust_control', executable='controller_node', output='screen',
         parameters=[params_file, {

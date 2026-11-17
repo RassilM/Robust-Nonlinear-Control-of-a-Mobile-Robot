@@ -2,9 +2,14 @@
 
 Each scan is matched with the previous ones (lidar_localization: ICP on recent keyframes,
 starting from the wheel odometry). Unlike the odometry, this pose sees the robot slide (pushes,
-wind). It is published on /ground_truth/odom (nav_msgs/Odometry, world frame) at the rate of the
-odometry, so that the controller logs it as the true pose, or uses it as feedback
-(robot.launch.py feedback:=lidar). The transform world -> odom is published for RViz.
+wind). It is published on /lidar/odom (nav_msgs/Odometry, world frame) at the rate of the
+odometry: on the real robot the controller logs it as the true pose, and with feedback:=lidar
+(robot or simulation) the controller uses it. With publish_tf, the transform world -> odom is
+published for RViz (real robot; in Gazebo, RViz shows the robot at its true pose).
+
+With imu_odometry (simulation), the odometry used as the prior is recomputed like the driver of
+the real robot does: wheel speed (/odom twist) integrated along the IMU heading (/imu). Gazebo's
+DiffDrive odometry takes its heading from the wheels, which drifts when they slip.
 
 Like the odometry in disturbance_node (anchor_odom), the pose of the first scan, taken while the
 robot is at rest, is the start of the reference (spawn_x, spawn_y, spawn_yaw). The velocities
@@ -27,11 +32,12 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import Imu, LaserScan
 from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
 from .controller_node import yaw_from_quaternion
-from .lidar_localization import compose, inverse, LidarLocalization, scan_to_points
+from .lidar_localization import (compose, inverse, LidarLocalization, LocalizationConfig,
+                                 scan_to_points)
 
 REST_SPEED = 0.005      # [m/s]   the robot is at rest below these velocities...
 REST_YAW_RATE = 0.02    # [rad/s]
@@ -60,11 +66,23 @@ class LidarPoseNode(Node):
         self.mount_from_tf = False
         self.tf_buffer = Buffer()
         TransformListener(self.tf_buffer, self)
-        self.tf = TransformBroadcaster(self)
-        self.pub = self.create_publisher(Odometry, '/ground_truth/odom', 10)
+        self.tf = TransformBroadcaster(self) if self.declare_parameter('publish_tf', True).value \
+            else None
+        self.pub = self.create_publisher(Odometry, '/lidar/odom', 10)
         self.create_subscription(Odometry, '/odom', self._on_odom, 10)
         self.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
-        self.localization = LidarLocalization()
+        self.imu_odometry = self.declare_parameter('imu_odometry', False).value
+        self.imu_yaw = None
+        if self.imu_odometry:
+            self.create_subscription(
+                Imu, '/imu', lambda m: setattr(self, 'imu_yaw', yaw_from_quaternion(m.orientation)),
+                qos_profile_sensor_data)
+        defaults = LocalizationConfig()
+        self.localization = LidarLocalization(LocalizationConfig(
+            keyframe_distance=self.declare_parameter(
+                'keyframe_distance', defaults.keyframe_distance).value,
+            keyframe_angle=self.declare_parameter('keyframe_angle', defaults.keyframe_angle).value,
+            keyframes=self.declare_parameter('keyframes', defaults.keyframes).value))
         self.odom = []              # (stamp, x, y, yaw), robot clock
         self.twist = (0.0, 0.0)
         self.rest_since = None
@@ -79,8 +97,15 @@ class LidarPoseNode(Node):
 
     def _on_odom(self, msg):
         p = msg.pose.pose
-        self.odom.append((stamp_seconds(msg.header.stamp), p.position.x, p.position.y,
-                          yaw_from_quaternion(p.orientation)))
+        t = stamp_seconds(msg.header.stamp)
+        if not self.imu_odometry:
+            self.odom.append((t, p.position.x, p.position.y, yaw_from_quaternion(p.orientation)))
+        elif self.imu_yaw is not None:
+            # wheel speed along the IMU heading, as the TurtleBot3 driver does (use_imu)
+            t0, x, y, _ = self.odom[-1] if self.odom else (t, 0.0, 0.0, 0.0)
+            v = msg.twist.twist.linear.x
+            self.odom.append((t, x + v * (t - t0) * math.cos(self.imu_yaw),
+                              y + v * (t - t0) * math.sin(self.imu_yaw), self.imu_yaw))
         while self.odom and self.odom[-1][0] - self.odom[0][0] > ODOM_HISTORY:
             self.odom.pop(0)
         self.twist = (msg.twist.twist.linear.x, msg.twist.twist.angular.z)
@@ -157,6 +182,8 @@ class LidarPoseNode(Node):
         msg.pose.pose.orientation.w = math.cos(wyaw / 2.0)
         msg.twist.twist.linear.x, msg.twist.twist.angular.z = self.twist
         self.pub.publish(msg)
+        if self.tf is None:
+            return
         tx, ty, tyaw = compose(self.spawn, compose(loc.pose, inverse(loc.odom)))
         tf = TransformStamped()
         tf.header.stamp = stamp

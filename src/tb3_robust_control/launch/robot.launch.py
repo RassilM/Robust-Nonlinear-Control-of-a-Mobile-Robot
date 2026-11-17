@@ -111,8 +111,7 @@ def launch_setup(context):
         Node(package='tb3_robust_control', executable='disturbance_node', output='screen',
              parameters=[scenario_file, {
                  'use_sim_time': False, 'cmd_out_topic': cmd_out,
-                 # feedback lidar: the pose already in the world frame (/ground_truth/odom)
-                 'feedback': 'ground_truth' if arg['feedback'] == 'lidar' else 'odom',
+                 'feedback': arg['feedback'],
                  'anchor_odom': True,
                  # with the LiDAR, world -> odom comes from lidar_pose_node
                  'publish_world_tf': not lidar, **spawn}]),
@@ -120,6 +119,8 @@ def launch_setup(context):
              parameters=[params_file, {
                  'use_sim_time': False,
                  'applied_cmd_topic': cmd_out,   # nothing on the PC subscribes to /cmd_vel
+                 # no motion capture on the real robot: the LiDAR pose is logged as the true pose
+                 'ground_truth_topic': '/lidar/odom',
                  'controller': arg['controller'],
                  'trajectory': arg['trajectory'],
                  'duration': float(arg['duration']),

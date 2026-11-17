@@ -32,6 +32,7 @@ setup(
             'check_lidar_scale = tb3_robust_control.check_lidar_scale:main',
             'identify_robot = tb3_robust_control.identification:main',
             'lidar_pose_node = tb3_robust_control.lidar_pose_node:main',
+            'lidar_replay = tb3_robust_control.lidar_replay:main',
             'plot_results = tb3_robust_control.plot_results:main',
             'run_experiments = tb3_robust_control.run_experiments:main',
         ],
