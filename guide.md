@@ -567,10 +567,22 @@ scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au �
    `grep TURTLEBOT3_MODEL ~/.bashrc` doit afficher `export TURTLEBOT3_MODEL=burger` (sinon, voir § 9.8).
 2. Le PC et le robot doivent être sur le **même réseau Wi-Fi** et utiliser le **même `ROS_DOMAIN_ID`**. Sur le robot,
    l'afficher avec `echo $ROS_DOMAIN_ID` (ROBOTIS conseille 30) ; sur le PC, mettre la même valeur dans **chaque
-   terminal** (ou l'ajouter à la fin de `~/.bashrc`) :
+   terminal** qui sert au robot :
    ```bash
    export ROS_DOMAIN_ID=30
    ```
+   Ne pas la mettre dans le `~/.bashrc` du PC : une simulation Gazebo lancée sur ce domaine mélangerait ses topics
+   avec ceux du vrai robot. Réglages réseau qui fonctionnent avec le robot du projet (robot en Humble, PC en Jazzy) :
+
+   | Variable | Sur le robot (Humble) | Sur le PC (Jazzy) |
+   |---|---|---|
+   | `ROS_DOMAIN_ID` | `30` | `30`, dans chaque terminal du robot |
+   | `ROS_LOCALHOST_ONLY` | `0` ou non définie | non définie (surtout pas `1`) |
+   | `ROS_AUTOMATIC_DISCOVERY_RANGE` | (n'existe pas en Humble) | `SUBNET` ou non définie (pas `LOCALHOST`) |
+   | `RMW_IMPLEMENTATION` | non définie (Fast DDS) | non définie (Fast DDS), la même des deux côtés |
+   | `ROS_STATIC_PEERS` | – | non définie ; `192.168.0.200` seulement si le Wi-Fi bloque la découverte (§ 9.8) |
+
+   Les afficher : `env | grep -E "ROS_|RMW_"`. Les valeurs non définies sont les bonnes valeurs par défaut.
 3. **Adresse IP du robot.** Robot du projet : **`192.168.0.200`** (utilisateur `ubuntu`, sur le réseau Wi-Fi
    `192.168.0.x`). Dans la suite, remplacer `<IP_ROBOT>` par cette adresse :
    ```bash
@@ -737,6 +749,7 @@ pas) ; avec `feedback:=lidar`, il revenait à environ 4 mm de la trajectoire en 
 | `identify_robot` signale des `yaw-rate sample(s) ignored` (sauts de ω de ±150 rad/s) | Le driver du robot est une ancienne version Humble qui ne ramène pas l'écart de cap dans [−π, π] : à chaque passage du cap par ±π, ω fait un pic et la position fait un petit saut (quelques mm quand le robot roule). Mettre le driver à jour sur le robot : `cd ~/turtlebot3_ws/src/turtlebot3 && git status && git pull`, puis `cd ~/turtlebot3_ws && colcon build --symlink-install --packages-select turtlebot3_node` (si `git status` montre des modifications locales, les sauvegarder d'abord) |
 | `Package 'turtlebot3_bringup' not found` | La commande a été lancée sur le PC : le driver se lance **sur le robot**, après `ssh ubuntu@<IP_ROBOT>` |
 | Le chien de garde affiche `Waiting for the TurtleBot3 driver` | Le driver n'est pas lancé sur le robot, ou il a un autre nom de nœud : forcer le type avec `python3 ~/cmd_vel_watchdog.py --type twist` (Humble) ou `--type stamped` (Jazzy) |
+| Un autre PC ne voit pas le robot ou ne le fait pas bouger | Vérifier dans l'ordre, sur ce PC : (1) `ping 192.168.0.200` répond (même réseau ; un réseau « invités » isole les appareils) ; (2) `env \| grep -E "ROS_\|RMW_"` donne les valeurs du tableau du § 9.2, avec `ROS_DOMAIN_ID=30` ; (3) `ros2 daemon stop` puis `ros2 topic list` montre `/odom`, `/scan` et `/cmd_vel_watchdog` ; (4) sinon, pare-feu : `sudo ufw status`, et s'il est actif `sudo ufw allow from 192.168.0.0/24` ; (5) sinon, le Wi-Fi bloque la découverte automatique (multicast) : `export ROS_STATIC_PEERS=192.168.0.200` dans chaque terminal ; (6) les topics sont visibles mais le robot ne bouge pas : `ros2 topic info /cmd_vel_watchdog` doit afficher `Subscription count: 1` (chien de garde lancé sur le robot), et aucun autre PC ne doit commander le robot en même temps. Le paquet doit aussi être installé et compilé sur ce PC (§ 1), en Jazzy |
 | `ros2 topic list` sur le PC ne montre pas `/odom` | Le driver tourne-t-il sur le robot ? Même `ROS_DOMAIN_ID` des deux côtés ? Même réseau ? Vérifier aussi `echo $ROS_AUTOMATIC_DISCOVERY_RANGE` (doit être vide ou `SUBNET` des deux côtés, pas `LOCALHOST`). Certains réseaux Wi-Fi (école, entreprise, invités) bloquent la découverte ROS : utiliser un routeur ou un partage de connexion dédié |
 | `Nobody receives the commands on /cmd_vel_watchdog` ou `Nobody receives /cmd_vel_watchdog` | Lancer le chien de garde sur le robot (§ 9.3) |
 | Le robot ne bouge pas, sans erreur | Sur le robot, `ros2 topic echo /cmd_vel` doit afficher des commandes pendant l'essai ; sinon vérifier le chien de garde et le `ROS_DOMAIN_ID` |
