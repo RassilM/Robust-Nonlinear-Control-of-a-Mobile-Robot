@@ -42,8 +42,12 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
-from ros_gz_interfaces.msg import Entity, EntityWrench
 from tf2_ros import StaticTransformBroadcaster
+
+try:    # Gazebo messages, only needed for the wind (a PC driving the real robot may lack them)
+    from ros_gz_interfaces.msg import Entity, EntityWrench
+except ImportError:
+    Entity = EntityWrench = None
 
 from .controller_node import yaw_from_quaternion
 
@@ -107,9 +111,13 @@ class DisturbanceInjectorNode(Node):
         self.odom_pub = self.create_publisher(Odometry, '/odom_measured', 10)
         self.wind_pub = self.create_publisher(WrenchStamped, '/disturbance/wind', 10)
         world = self.p['world_name']
-        self.wrench_pub = self.create_publisher(
-            EntityWrench, f'/world/{world}/wrench/persistent', 10)
-        self.clear_pub = self.create_publisher(Entity, f'/world/{world}/wrench/clear', 10)
+        if EntityWrench is not None:
+            self.wrench_pub = self.create_publisher(
+                EntityWrench, f'/world/{world}/wrench/persistent', 10)
+            self.clear_pub = self.create_publisher(Entity, f'/world/{world}/wrench/clear', 10)
+        elif self.p['wind.enabled']:
+            raise RuntimeError('The wind needs ros_gz_interfaces (Gazebo): sudo apt install '
+                               'ros-$ROS_DISTRO-ros-gz-interfaces')
         self.create_subscription(TwistStamped, '/cmd_vel_nominal', self._on_nominal, 10)
         if self.p['feedback'] == 'ground_truth':
             self.create_subscription(Odometry, '/ground_truth/odom',

@@ -279,3 +279,34 @@ def test_lidar_feedback_is_passed_on_without_changing_the_physical_heading():
     node._on_pose(_odom(0.4, -0.2, 1.1), in_world_frame=True, true_pose=False)
     assert _measured(node) == pytest.approx((0.4, -0.2, 1.1))
     assert node.robot_yaw == 0.3
+
+
+_WITHOUT_GAZEBO = """
+import sys
+sys.modules['ros_gz_interfaces'] = sys.modules['ros_gz_interfaces.msg'] = None   # not installed
+import rclpy
+from tb3_robust_control import disturbance_node as d
+assert d.Entity is None
+for wind in ('false', 'true'):
+    rclpy.init(args=['--ros-args', '-p', 'feedback:=odom', '-p', 'anchor_odom:=true',
+                     '-p', 'wind.enabled:=' + wind])
+    try:
+        d.DisturbanceInjectorNode().destroy_node()
+        print('wind', wind, 'ok')
+    except RuntimeError as exc:
+        print('wind', wind, 'refused:', exc)
+    rclpy.shutdown()
+"""
+
+
+def test_real_robot_injector_runs_without_the_gazebo_messages():
+    """A PC driving the real robot may not have Gazebo: only the wind needs its messages."""
+    import os
+    import subprocess
+    import sys
+    env = {**os.environ, 'ROS_DOMAIN_ID': '97', 'ROS_AUTOMATIC_DISCOVERY_RANGE': 'LOCALHOST'}
+    out = subprocess.run([sys.executable, '-c', _WITHOUT_GAZEBO], env=env, capture_output=True,
+                         text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    assert 'wind false ok' in out.stdout
+    assert 'wind true refused: The wind needs ros_gz_interfaces' in out.stdout
