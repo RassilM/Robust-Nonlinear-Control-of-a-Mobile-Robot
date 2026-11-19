@@ -162,6 +162,32 @@ catches up. Real RMSE over the 100 s: 55 mm.
 
 ![Tracking results of the wind gust run](documentation/sim_lidar_wind_gust.png)
 
+### Comparison: the same wind gust with the wheel odometry only
+
+```bash
+ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned feedback:=odom \
+  scenario:=wind_gust duration:=100 plot:=true
+```
+
+Same gust, but the controller only uses the wheel odometry, without the LiDAR. The gust pushes the robot sideways
+while its wheels keep turning as commanded: the odometry does not see the slide. The controller sees at most 3 mm of
+error and keeps tracking its odometry perfectly, while the real robot stays 43 cm off the reference until the end.
+
+![RViz: the same wind gust with the wheel odometry only](documentation/sim_odom_wind_gust.gif)
+
+*RViz, 4× speed. The orange odometry path stays on the green reference; the blue true path becomes a shifted copy
+of the figure-eight.*
+
+![Tracking results of the wind gust run with the wheel odometry](documentation/sim_odom_wind_gust.png)
+
+**Summary** (`inh_smc_tuned`, figure-eight, errors measured with the true pose of Gazebo):
+
+| Run | Pose used by the controller | Max error | After the disturbance | RMSE |
+|---|---|---|---|---|
+| Constant wind 5 N, wheel friction 0.3 | LiDAR | 110 mm | 6 mm on average | 28.8 mm |
+| Wind gust 20 N, 2 s | LiDAR | 358 mm | below 1 cm 4.9 s after the gust, then 7 mm on average | 55 mm |
+| Wind gust 20 N, 2 s | wheel odometry only | 445 mm | 43 cm off, never comes back | 233 mm |
+
 ## Real Robot
 
 The same controllers run on the real TurtleBot3 Burger (ROS 2 Jazzy, PC and robot on the same network): an
