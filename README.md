@@ -85,6 +85,70 @@ Issues found in the paper, to be addressed before implementation:
   diamond, $`|v| + \frac{L}{2}|\omega| \le r\,\bar{\omega}_w`$, whereas the paper saturates $`v`$ and $`\omega`$
   independently (0.22 m/s, 2.84 rad/s).
 
+## Controller Used: `inh_smc_tuned`
+
+The simulation runs shown in this README and the real-robot runs use `inh_smc_tuned`: the INH-SMC above, with a
+control law re-derived from the proof of the paper and a few additions for a fast and safe return to the reference
+after a disturbance. At each control step (30 Hz), for each flat output $`i \in \{x, y\}`$:
+
+**1. Errors.** $`e_i = \Gamma_i - \Gamma_{i,d}`$ and $`\dot{e}_i = \dot{\Gamma}_i - \dot{\Gamma}_{i,d}`$, with
+$`\dot{\Gamma} = v\,[\cos\theta,\ \sin\theta]^\top`$. On the real robot $`v`$ is the commanded velocity of the dynamic
+extension (`measured_velocity:=false`), because the measured wheel velocity is too noisy.
+
+**2. Surfaces** (as in the paper): $`s_i = \kappa_1 e_i + \kappa_2 \int |e_i|^{\Phi} \text{sign}(e_i)\,dt`$, so that
+$`\dot{s}_i = \kappa_1 \dot{e}_i + \kappa_2 |e_i|^{\Phi} \text{sign}(e_i)`$, and
+$`\sigma_i = s_i + \mu\,|\dot{s}_i|^{\beta} \text{sign}(\dot{s}_i)`$.
+
+**3. Virtual input** (acceleration of the flat output):
+
+```math
+\nu_i = \ddot{\Gamma}_{i,d} - \frac{1}{\kappa_1}\left[
+\kappa_2 \Phi |e_i|^{\Phi-1} \dot{e}_i
++ \frac{|\dot{s}_i|^{2-\beta}\,\text{sign}(\dot{s}_i)}{\mu \beta}
++ \Upsilon_1 \sigma_i + \Upsilon_2\,\text{sat}\!\left(\frac{\sigma_i}{\varepsilon}\right) \right]
+```
+
+With $`\ddot{e}_i = \nu_i - \ddot{\Gamma}_{i,d} + \varpi_i`$ and
+$`\dot{\sigma}_i = \dot{s}_i + \mu\beta|\dot{s}_i|^{\beta-1}\ddot{s}_i`$, the first term cancels the derivative of
+the integral part of $`\dot{s}_i`$ and the second cancels the $`\dot{s}_i`$ term, which gives exactly the dynamics
+used in the proof of Theorem 1:
+
+```math
+\dot{\sigma}_i = \mu\beta\,|\dot{s}_i|^{\beta-1}\left(-\Upsilon_1 \sigma_i
+- \Upsilon_2\,\text{sat}\!\left(\frac{\sigma_i}{\varepsilon}\right) + \kappa_1 \varpi_i\right)
+```
+
+These two cancelling terms are missing in the printed Eq. 20; the last two terms are the switching term of the
+paper (Eq. 21).
+
+**4. Back to the robot.** $`\dot{v} = \cos\theta\,\nu_x + \sin\theta\,\nu_y`$ is integrated into $`v`$, and
+$`\omega = \lambda\,v / (v^2 + \delta^2)`$ with $`\lambda = -\sin\theta\,\nu_x + \cos\theta\,\nu_y`$: this damped
+inverse of $`N`$ equals $`\lambda / v`$ away from $`v = 0`$ and stays bounded by $`|\lambda| / (2\delta)`$ at the
+singularity. $`(v, \omega)`$ is then scaled into the wheel-speed limits $`|v| + \frac{L}{2}|\omega| \le r\,\bar{\omega}_w`$.
+
+**Additions to the paper** (all switched off in `inh_smc`, which keeps the paper's gains and law):
+
+- **Boundary layer** $`\varepsilon`$: $`\text{sign}(\sigma_i)`$ is replaced by $`\text{sat}(\sigma_i / \varepsilon)`$,
+  which removes the chattering of the switching term.
+- **Bounded correction with anti-windup**: the correction $`c = \nu - \ddot{\Gamma}_d`$ is scaled down to
+  $`\|c\| \le \nu_{max}`$, and the integral term of $`s_i`$ is frozen while the bound is active. After a large push the
+  robot comes back with an acceleration the wheels can follow (real robot: 250 ms loop delay; Gazebo: yaw
+  acceleration limited to about 1.2 rad/s² by wheel slip) instead of spinning in place.
+- **Integral zone**: the integral only accumulates while $`\|e\| <`$ 3 cm, so it removes small steady errors without
+  winding up during a large deviation.
+- **Damped inverse of $`N`$** (step 4, $`\delta`$): `inh_smc` divides by $`v`$ with $`|v|`$ lower-bounded by
+  2 cm/s instead, so $`\omega`$ can reach $`50\,|\lambda|`$ when the robot slows down to $`v \approx 0`$.
+
+| Gains | κ₁ | κ₂ | Φ | μ | β | Υ₁ | Υ₂ | ε | ν<sub>max</sub> | integral zone | δ |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `inh_smc` (paper) | 3 | 0.1 | 0.95 | 1.14 | 1.28 | 0.04 | 0.02 | 0 (sign) | – | – | – |
+| `inh_smc_tuned` | 3 | 0.2 | 0.95 | 3 | 1.28 | 1 | 0.02 | 0.02 | 0.03 m/s² | 0.03 m | 0.03 m/s |
+
+With the paper's $`\Upsilon_1 = 0.04`$, the reaching phase is slow and the robot needs tens of seconds to come back
+after a push; $`\Upsilon_1 = 1`$ makes it fast, and $`\mu = 3`$ puts more weight on $`\dot{s}_i`$ in $`\sigma_i`$
+(more damping, no overshoot when coming back). On the real TurtleBot3, `inh_smc_tuned` tracks the figure-eight with an
+RMSE of 8 mm (wheel odometry), against 25 to 27 mm with the paper's gains.
+
 ## Environment
 
 | Component | Version |
