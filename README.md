@@ -140,6 +140,28 @@ true pose on average.
 
 ![Tracking results: path, errors, external force, velocities and metrics](documentation/sim_lidar_wind_constant.png)
 
+### Example: wind gust with LiDAR localization
+
+```bash
+ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned feedback:=lidar \
+  scenario:=wind_gust duration:=100 plot:=true
+```
+
+A 20 N gust (world +y) hits the robot for 2 s at t = 70 s, like the blower of the reference paper. The wheels cannot
+hold the robot and it is thrown 36 cm off the reference. The wheel odometry does not see this slide (with
+`feedback:=odom` the robot never comes back to the reference); the LiDAR localization does.
+
+![RViz: tracking through a wind gust with LiDAR feedback](documentation/sim_lidar_wind_gust.gif)
+
+*RViz, 4× speed, same colors as above.*
+
+Before the gust the robot tracks at 4 mm on average. It is back below 1 cm 4.9 s after the end of the gust, then
+tracks at 7 mm on average (14 mm at most). During the gust the LiDAR pose lags the true pose by up to 17 cm (the
+slide is fast, the pose is corrected 5 times per second and these corrections are smoothed over 0.5 s), then
+catches up. Real RMSE over the 100 s: 55 mm.
+
+![Tracking results of the wind gust run](documentation/sim_lidar_wind_gust.png)
+
 ## Real Robot
 
 The same controllers run on the real TurtleBot3 Burger (ROS 2 Jazzy, PC and robot on the same network): an
