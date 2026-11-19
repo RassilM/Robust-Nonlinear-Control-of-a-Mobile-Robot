@@ -142,3 +142,32 @@ class LidarLocalization:
         if self.pose is None:
             return None
         return compose(self.pose, compose(inverse(self.odom), odom_pose))
+
+
+class PoseSmoother:
+    """Complementary filter: odometry for the fast motion, LiDAR pose for the slow corrections.
+
+    Between two scans the LiDAR pose follows the odometry, and at each scan (5 Hz on the LDS-01)
+    it jumps by the correction of the scan matching: 4 mm median, up to 2 cm, on the real robot.
+    Fed back to the controller, each jump makes the angular velocity command jump by about
+    0.2 rad/s (oscillations of the real robot). The smoothed pose moves with the odometry
+    increments and goes towards the LiDAR pose with the time constant `tau`: the jumps are
+    spread over tau, while a slide (push, wind) is still seen, tau later.
+    """
+
+    def __init__(self, tau):
+        self.tau = tau
+        self.pose = self.odom = self.time = None
+
+    def update(self, time, odom_pose, lidar_pose):
+        if self.pose is None or self.tau <= 0.0:
+            self.pose = lidar_pose
+        else:
+            predicted = compose(self.pose, compose(inverse(self.odom), odom_pose))
+            f = min(1.0, max(0.0, time - self.time) / self.tau)
+            (px, py, pth), (lx, ly, lth) = predicted, lidar_pose
+            dth = math.atan2(math.sin(lth - pth), math.cos(lth - pth))
+            self.pose = compose((px + f * (lx - px), py + f * (ly - py), pth + f * dth),
+                                (0.0, 0.0, 0.0))
+        self.odom, self.time = odom_pose, time
+        return self.pose

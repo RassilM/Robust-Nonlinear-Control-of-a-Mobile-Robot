@@ -357,17 +357,18 @@ Résultats (`inh_smc_tuned`, figure en huit ; erreur réelle mesurée par Gazebo
 
 | Scénario | Position utilisée | Erreur de cette position | Erreur réelle (RMSE) | Après la perturbation |
 |---|---|---|---|---|
-| nominal | LiDAR | 6 mm en moyenne | 7 mm | — |
+| nominal | LiDAR | 6 mm en moyenne | 8 mm | — |
 | rafale 20 N (100 s) | exacte (`ground_truth`) | 0 | 58 mm | sous 1 cm en 5,5 s |
 | | roues (`odom`) | 45 cm à la fin | 238 mm | **ne revient jamais** (il ne voit pas qu'il a glissé) |
-| | LiDAR | 6 mm en moyenne | 44 mm | sous 1 cm en 4,5 s |
+| | LiDAR | 6 mm en moyenne | 56 mm | sous 1 cm en 5,1 s |
 | vent constant 5 N, `wheel_friction:=0.3` (75 s) | exacte | 0 | 28 mm | — |
 | | roues | 108 mm à la fin | 79 mm | dérive |
-| | LiDAR | 5 mm en moyenne | 88 mm | 3 à 9 mm sur les 30 dernières secondes |
+| | LiDAR | 7 mm en moyenne | 29 mm | 3 à 14 mm sur les 30 dernières secondes |
 
-Sous un glissement continu, la localisation reste juste (5 mm), mais le suivi est moins bon qu'avec la position exacte
-pendant les glissements : entre deux scans (0,2 s), la position est prolongée par l'odométrie, qui ne voit pas le
-glissement, puis corrigée par à-coups.
+Entre deux scans (0,2 s), la position LiDAR est prolongée par l'odométrie, qui ne voit pas le glissement, puis
+corrigée par le scan suivant. Ces corrections sont lissées sur 0,5 s (`lidar_smoothing`, § 9.7). Sans ce lissage,
+la commande de rotation sautait à chaque scan (trois fois plus agitée), et le suivi sous vent constant était bien
+moins bon (88 mm au lieu de 29 mm). En contrepartie, la rafale est corrigée un peu plus tard (5,1 s au lieu de 4,6 s).
 
 > Le LiDAR simulé est calculé par rendu 3D. Sans fenêtre Gazebo (`gui:=false`), ce rendu peut se faire sur le
 > processeur : la simulation ralentit si la machine est chargée (navigateur, plusieurs simulations en parallèle).
@@ -734,6 +735,13 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
 - **Contrôle de cohérence** : si la pose LiDAR ne parcourt pas la même distance que l'odométrie (rapport hors de
   0,8-1,25 après 0,5 m), elle est retirée et l'erreur est affichée (§ 9.8). **Ne jamais lancer `feedback:=lidar`
   tant que l'essai 1 (vérification) n'a pas montré une pose LiDAR proche de l'odométrie.**
+- **Lissage** (`lidar_smoothing`, 0,5 s par défaut) : à chaque scan, le recalage corrige la pose d'un coup
+  (4 mm en médiane, jusqu'à 2 cm sur le robot du projet). Avec `feedback:=lidar`, chacun de ces sauts faisait sauter
+  la commande de rotation d'environ 0,2 rad/s, cinq fois par seconde : le robot oscillait même sans perturbation
+  (essai `fan_lidar_1`, figure `documentation/Figure__lidar.png`). La pose publiée suit maintenant l'odométrie et
+  rejoint la pose LiDAR en 0,5 s environ : sur le tour enregistré, le plus grand saut passe de 16 mm à 1 mm, et la
+  pose lissée reste à 3,5 mm (médiane) de la pose LiDAR. Une poussée est toujours vue, 0,3 s plus tard environ.
+  `lidar_smoothing:=0` revient à la pose brute.
 - **Limites** : le LiDAR tourne à 5 Hz ; la pose est recalée sur les derniers scans (pas de carte globale), elle peut
   donc dériver lentement sur de longs essais. Elle reste bien meilleure que l'odométrie dès que le robot glisse.
 
@@ -755,6 +763,7 @@ pas) ; avec `feedback:=lidar`, il revenait à environ 4 mm de la trajectoire en 
 | `Nobody receives the commands on /cmd_vel_watchdog` ou `Nobody receives /cmd_vel_watchdog` | Lancer le chien de garde sur le robot (§ 9.3) |
 | Le robot ne bouge pas, sans erreur | Sur le robot, `ros2 topic echo /cmd_vel` doit afficher des commandes pendant l'essai ; sinon vérifier le chien de garde et le `ROS_DOMAIN_ID` |
 | `The LiDAR pose moved NN % of the distance measured by the odometry` (`lidar:=true`) | La pose LiDAR n'avance pas comme l'odométrie : elle n'est plus publiée (avec `feedback:=lidar`, le robot s'arrête). Sur le robot du projet, elle avançait de 60 % seulement. Trouver lequel des deux se trompe avec `ros2 run tb3_robust_control check_lidar_scale` : le robot avance tout droit de 50 cm (selon les roues), l'outil mesure de combien les obstacles se sont rapprochés selon le LiDAR, puis demande la distance réellement parcourue, mesurée au mètre ruban entre deux marques au sol (scotch au sol contre l'arrière du robot avant le mouvement, puis distance scotch-arrière du robot après). Vérifier aussi `LDS_MODEL` sur le robot (`LDS-01` ou `LDS-02`, selon l'étiquette du capteur) |
+| Le robot oscille ou zigzague avec `feedback:=lidar`, même sans perturbation | La pose LiDAR saute à chaque scan (5 fois par seconde) et le contrôleur réagit à chaque saut. Mettre le projet à jour : ces sauts sont maintenant lissés (`lidar_smoothing`, 0,5 s par défaut, § 9.7). S'il oscille encore, essayer `lidar_smoothing:=0.8`, et rester à l'écart du robot pendant l'essai (les personnes qui bougent perturbent le recalage) |
 | `Safety stop: no odometry` | Wi-Fi trop faible ou coupé : rapprocher le robot du routeur |
 | `Safety stop: tracking error` ou `outside the robot area` | Le robot s'est trop écarté : vérifier l'espace libre, l'identification (§ 9.4) et les gains |
 | Le robot manque ou saute dans RViz | Les horloges du PC et du robot diffèrent : comparer `date` sur les deux et les synchroniser (`sudo apt install chrony` des deux côtés) |

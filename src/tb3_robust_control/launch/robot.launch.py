@@ -46,6 +46,8 @@ ARGUMENTS = [
      'as the true pose'),
     ('lidar_yaw', '0.0', 'extra yaw of the LiDAR on the robot [rad] if it is mounted rotated '
      '(measured with check_lidar_scale)'),
+    ('lidar_smoothing', '0.5', 'time constant [s] smoothing the jumps of the LiDAR pose at each '
+     'scan (0 = none; raw jumps make the robot oscillate with feedback:=lidar)'),
     ('feedback', 'odom', 'pose used by the controller: odom (wheels + IMU) | lidar (LiDAR '
      'localization, implies lidar:=true)'),
     ('max_error', '0.3', 'safety: stop when the measured tracking error exceeds this value [m]'),
@@ -139,7 +141,8 @@ def launch_setup(context):
     if lidar:
         actions.append(Node(package='tb3_robust_control', executable='lidar_pose_node',
                             output='screen',
-                            parameters=[{**spawn, 'lidar_yaw': float(arg['lidar_yaw'])}]))
+                            parameters=[{**spawn, 'lidar_yaw': float(arg['lidar_yaw']),
+                                         'smoothing': float(arg['lidar_smoothing'])}]))
     if arg['record'].lower() == 'true':
         bag = os.path.join(os.path.expanduser(arg['log_dir']),
                            f"{arg['run_name'] or 'run'}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_bag")

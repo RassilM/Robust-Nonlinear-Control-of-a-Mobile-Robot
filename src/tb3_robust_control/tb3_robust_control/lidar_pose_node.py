@@ -4,8 +4,11 @@ Each scan is matched with the previous ones (lidar_localization: ICP on recent k
 starting from the wheel odometry). Unlike the odometry, this pose sees the robot slide (pushes,
 wind). It is published on /lidar/odom (nav_msgs/Odometry, world frame) at the rate of the
 odometry: on the real robot the controller logs it as the true pose, and with feedback:=lidar
-(robot or simulation) the controller uses it. With publish_tf, the transform world -> odom is
-published for RViz (real robot; in Gazebo, RViz shows the robot at its true pose).
+(robot or simulation) the controller uses it. The corrections of the scan matching (a jump at
+each scan) are spread over `smoothing` seconds (PoseSmoother): fed back raw, they made the
+angular velocity command of the real robot oscillate. With publish_tf, the transform
+world -> odom is published for RViz (real robot; in Gazebo, RViz shows the robot at its true
+pose).
 
 With imu_odometry (simulation), the odometry used as the prior is recomputed like the driver of
 the real robot does: wheel speed (/odom twist) integrated along the IMU heading (/imu). Gazebo's
@@ -37,7 +40,7 @@ from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
 from .controller_node import yaw_from_quaternion
 from .lidar_localization import (compose, inverse, LidarLocalization, LocalizationConfig,
-                                 scan_to_points)
+                                 PoseSmoother, scan_to_points)
 
 REST_SPEED = 0.005      # [m/s]   the robot is at rest below these velocities...
 REST_YAW_RATE = 0.02    # [rad/s]
@@ -83,6 +86,8 @@ class LidarPoseNode(Node):
                 'keyframe_distance', defaults.keyframe_distance).value,
             keyframe_angle=self.declare_parameter('keyframe_angle', defaults.keyframe_angle).value,
             keyframes=self.declare_parameter('keyframes', defaults.keyframes).value))
+        # time constant [s] of the smoothing of the scan matching corrections (0 = none)
+        self.smoother = PoseSmoother(self.declare_parameter('smoothing', 0.5).value)
         self.odom = []              # (stamp, x, y, yaw), robot clock
         self.twist = (0.0, 0.0)
         self.rest_since = None
@@ -168,7 +173,7 @@ class LidarPoseNode(Node):
         if loc.pose is None or self.inconsistent or not self.odom:
             return
         odom = self.odom[-1][1:]
-        pose = loc.pose_at(odom)
+        pose = self.smoother.update(self.odom[-1][0], odom, loc.pose_at(odom))
         if not self._consistent(odom[:2], pose[:2]):
             return
         wx, wy, wyaw = compose(self.spawn, pose)
@@ -184,7 +189,7 @@ class LidarPoseNode(Node):
         self.pub.publish(msg)
         if self.tf is None:
             return
-        tx, ty, tyaw = compose(self.spawn, compose(loc.pose, inverse(loc.odom)))
+        tx, ty, tyaw = compose(self.spawn, compose(pose, inverse(odom)))
         tf = TransformStamped()
         tf.header.stamp = stamp
         tf.header.frame_id, tf.child_frame_id = 'world', 'odom'

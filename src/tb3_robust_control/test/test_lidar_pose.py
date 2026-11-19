@@ -8,7 +8,8 @@ import pytest
 pytest.importorskip('scipy')
 
 from tb3_robust_control.lidar_localization import (compose, inverse,  # noqa: E402
-                                                   LidarLocalization, scan_to_points)
+                                                   LidarLocalization, PoseSmoother,
+                                                   scan_to_points)
 
 LIDAR = (-0.032, 0.0, 0.0)
 
@@ -81,6 +82,26 @@ def test_localization_corrects_an_odometry_that_overestimates_the_distance():
     odom = [compose(true[0], (1.06 * 0.02 * k, 0.0, 0.0)) for k in range(30)]
     _, pose, expected = _run(true, odom)
     assert math.hypot(*pose[:2]) == pytest.approx(math.hypot(*expected[:2]), abs=0.015)
+
+
+def test_smoothing_adds_no_lag_to_the_motion_seen_by_the_odometry():
+    smoother = PoseSmoother(0.5)
+    for k in range(50):     # turning at 0.1 m/s, 0.5 rad/s, odometry at 25 Hz
+        odom = (0.1 * k / 25 * math.cos(0.02 * k), 0.1 * k / 25 * math.sin(0.02 * k), 0.02 * k)
+        assert smoother.update(k / 25, odom, compose((0.3, -0.1, 0.2), odom)) == \
+            pytest.approx(compose((0.3, -0.1, 0.2), odom))
+
+
+def test_smoothing_spreads_the_jump_of_a_scan_and_still_sees_a_slide():
+    """A scan corrects the pose by 1 cm sideways (scan matching noise or a push)."""
+    smoother = PoseSmoother(0.5)
+    smoother.update(0.0, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    ys = [smoother.update(k / 25, (0.004 * k, 0.0, 0.0), (0.004 * k, 0.01, 0.0))[1]
+          for k in range(1, 51)]
+    assert ys[0] == pytest.approx(0.01 * 0.04 / 0.5)                 # 0.8 mm instead of 10 mm
+    assert max(b - a for a, b in zip(ys, ys[1:])) < 0.001
+    assert ys[-1] == pytest.approx(0.01, abs=0.0005)                  # all of it after 2 s
+    assert PoseSmoother(0.0).update(1.0, (0.0, 0.0, 0.0), (0.0, 0.01, 0.0))[1] == 0.01
 
 
 @pytest.mark.parametrize('scale, published', [(1.0, True), (1.1, True), (0.6, False)])

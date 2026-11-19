@@ -178,17 +178,19 @@ gives both the localization error and the real tracking error. `inh_smc_tuned`, 
 
 | Scenario | Feedback | Pose error | Real RMSE | After the disturbance |
 |---|---|---|---|---|
-| nominal | lidar | 6 mm mean | 7 mm | – |
+| nominal | lidar | 6 mm mean | 8 mm | – |
 | `wind_gust` (20 N, 2 s) | ground_truth | 0 | 58 mm | below 1 cm in 5.5 s |
 | | odom | 45 cm at the end | 238 mm | never back (the slide is not seen) |
-| | lidar | 6 mm mean | 44 mm | below 1 cm in 4.5 s |
+| | lidar | 6 mm mean | 56 mm | below 1 cm in 5.1 s |
 | `wind_constant` 5 N, `wheel_friction:=0.3` | ground_truth | 0 | 28 mm | – |
 | | odom | 108 mm at the end | 79 mm | drifts |
-| | lidar | 5 mm mean | 88 mm | 3-9 mm over the last 30 s |
+| | lidar | 7 mm mean | 29 mm | 3-14 mm over the last 30 s |
 
-Under a continuous slide the localization stays accurate, but between two scans (0.2 s) the pose is predicted
-by the odometry, which misses the slide, and corrected by steps: tracking is worse than with the true pose
-while the robot slides.
+Between two scans (0.2 s) the pose is predicted by the odometry, which misses a slide, and corrected by the next
+scan. These corrections are smoothed over 0.5 s (`lidar_smoothing`, complementary filter `PoseSmoother`): fed back
+raw, each step made the angular velocity command jump (3 times more agitated), the real robot oscillated even
+without disturbance, and the constant wind run gave 88 mm instead of 29 mm. The cost is a slightly later reaction
+to a gust (5.1 s instead of 4.6 s).
 
 ## Batch experiments
 
@@ -305,6 +307,8 @@ ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
   slam_toolbox, processing a scan every 2-10 cm, moved only 0.5-0.6 times the real distance. Rehearsal on a
   simulated robot with a LiDAR and two 10 cm slides: LiDAR pose within 5-6 mm on average; with the odometry
   feedback the robot stays 8-10 cm off after a push, with the LiDAR feedback it is back within ~4 mm in 8-12 s.
+  The jumps of the pose at each scan (4 mm median, up to 2 cm on the real robot) are smoothed over
+  `lidar_smoothing` (0.5 s): fed back raw, they made the real robot oscillate (largest jump 16 mm -> 1 mm).
   `check_lidar_scale` checks the LiDAR against the odometry and a tape measure (50 cm straight move).
 - **`identify_robot`**: open-loop steps (turns on the spot up to 2 rad/s, ±20 cm forward/backward), then a fit of
   delay, first-order lag, acceleration limit and gain on each channel, and an offline simulation of `inh_smc` and
