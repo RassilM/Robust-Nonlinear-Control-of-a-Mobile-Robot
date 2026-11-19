@@ -117,6 +117,29 @@ disturbances, delay, sensor noise, wind gusts, wheel slip, odometry drift) are c
 See the [package README](src/tb3_robust_control/README.md) for all options, or the step-by-step
 [user guide (French)](guide.md) for every command.
 
+### Example: constant wind with LiDAR localization
+
+```bash
+ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned feedback:=lidar \
+  scenario:=wind_constant wheel_friction:=0.3 duration:=75 plot:=true
+```
+
+A constant 5 N force (world +y) pushes the robot from t = 10 s on a slippery floor (wheel friction 0.3). The
+controller does not use the true pose of Gazebo but the LiDAR localization of the real robot (scan matching of the
+simulated LDS-01 on recent scans, starting from the wheel odometry), which sees the robot slide.
+
+![RViz: tracking under a constant wind with LiDAR feedback](documentation/sim_lidar_wind_constant.gif)
+
+*RViz, 4× speed. Green: reference figure-eight; blue: true path (Gazebo); orange: pose used by the controller
+(LiDAR); red: LiDAR scan of the room walls; yellow: 2 m × 2 m robot area.*
+
+When the wind starts, the wheels slip and the robot is pushed up to 11 cm off the reference. The controller brings
+it back below 2 cm within 17 s of the wind onset, then tracks at 6 mm on average (14 mm at most) while the wind keeps
+blowing. Real RMSE over the run: 28.8 mm, the same as with the exact Gazebo pose; the LiDAR pose stays 6 mm from the
+true pose on average.
+
+![Tracking results: path, errors, external force, velocities and metrics](documentation/sim_lidar_wind_constant.png)
+
 ## Real Robot
 
 The same controllers run on the real TurtleBot3 Burger (ROS 2 Jazzy, PC and robot on the same network): an
