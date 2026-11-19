@@ -117,7 +117,10 @@ disturbances, delay, sensor noise, wind gusts, wheel slip, odometry drift) are c
 See the [package README](src/tb3_robust_control/README.md) for all options, or the step-by-step
 [user guide (French)](guide.md) for every command.
 
-### Example: constant wind with LiDAR localization
+> **All the GIFs and plots below come from the Gazebo simulation** (simulated TurtleBot3 Burger and LDS-01
+> LiDAR in the furnished room), not from the real robot. The GIFs are the RViz window during the run.
+
+### Simulation example: constant wind with LiDAR localization
 
 ```bash
 ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned feedback:=lidar \
@@ -128,19 +131,19 @@ A constant 5 N force (world +y) pushes the robot from t = 10 s on a slippery flo
 controller does not use the true pose of Gazebo but the LiDAR localization of the real robot (scan matching of the
 simulated LDS-01 on recent scans, starting from the wheel odometry), which sees the robot slide.
 
-![RViz: tracking under a constant wind with LiDAR feedback](documentation/sim_lidar_wind_constant.gif)
+![Gazebo simulation, RViz view: tracking under a constant wind with LiDAR feedback](documentation/sim_lidar_wind_constant.gif)
 
-*RViz, 4× speed. Green: reference figure-eight; blue: true path (Gazebo); orange: pose used by the controller
+*Gazebo simulation, RViz view, 4× speed. Green: reference figure-eight; blue: true path (Gazebo); orange: pose used by the controller
 (LiDAR); red: LiDAR scan of the room walls; yellow: 2 m × 2 m robot area.*
 
 When the wind starts, the wheels slip and the robot is pushed up to 11 cm off the reference. The controller brings
 it back below 2 cm within 17 s of the wind onset, then tracks at 6 mm on average (14 mm at most) while the wind keeps
-blowing. Real RMSE over the run: 28.8 mm, the same as with the exact Gazebo pose; the LiDAR pose stays 6 mm from the
+blowing. True RMSE (Gazebo pose) over the run: 28.8 mm, the same as with the exact Gazebo pose as feedback; the LiDAR pose stays 6 mm from the
 true pose on average.
 
-![Tracking results: path, errors, external force, velocities and metrics](documentation/sim_lidar_wind_constant.png)
+![Gazebo simulation, constant wind with LiDAR feedback: path, errors, external force, velocities and metrics](documentation/sim_lidar_wind_constant.png)
 
-### Example: wind gust with LiDAR localization
+### Simulation example: wind gust with LiDAR localization
 
 ```bash
 ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned feedback:=lidar \
@@ -151,18 +154,18 @@ A 20 N gust (world +y) hits the robot for 2 s at t = 70 s, like the blower of th
 hold the robot and it is thrown 36 cm off the reference. The wheel odometry does not see this slide (with
 `feedback:=odom` the robot never comes back to the reference); the LiDAR localization does.
 
-![RViz: tracking through a wind gust with LiDAR feedback](documentation/sim_lidar_wind_gust.gif)
+![Gazebo simulation, RViz view: tracking through a wind gust with LiDAR feedback](documentation/sim_lidar_wind_gust.gif)
 
-*RViz, 4× speed, same colors as above.*
+*Gazebo simulation, RViz view, 4× speed, same colors as above.*
 
 Before the gust the robot tracks at 4 mm on average. It is back below 1 cm 4.9 s after the end of the gust, then
 tracks at 7 mm on average (14 mm at most). During the gust the LiDAR pose lags the true pose by up to 17 cm (the
 slide is fast, the pose is corrected 5 times per second and these corrections are smoothed over 0.5 s), then
-catches up. Real RMSE over the 100 s: 55 mm.
+catches up. True RMSE (Gazebo pose) over the 100 s: 55 mm.
 
-![Tracking results of the wind gust run](documentation/sim_lidar_wind_gust.png)
+![Gazebo simulation, wind gust with LiDAR feedback: tracking results](documentation/sim_lidar_wind_gust.png)
 
-### Comparison: the same wind gust with the wheel odometry only
+### Simulation comparison: the same wind gust with the wheel odometry only
 
 ```bash
 ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned feedback:=odom \
@@ -171,16 +174,18 @@ ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned fe
 
 Same gust, but the controller only uses the wheel odometry, without the LiDAR. The gust pushes the robot sideways
 while its wheels keep turning as commanded: the odometry does not see the slide. The controller sees at most 3 mm of
-error and keeps tracking its odometry perfectly, while the real robot stays 43 cm off the reference until the end.
+error and keeps tracking its odometry perfectly, while the simulated robot (its true pose in Gazebo) stays 43 cm off
+the reference until the end.
 
-![RViz: the same wind gust with the wheel odometry only](documentation/sim_odom_wind_gust.gif)
+![Gazebo simulation, RViz view: the same wind gust with the wheel odometry only](documentation/sim_odom_wind_gust.gif)
 
-*RViz, 4× speed. The orange odometry path stays on the green reference; the blue true path becomes a shifted copy
+*Gazebo simulation, RViz view, 4× speed. The orange odometry path stays on the green reference; the blue true path becomes a shifted copy
 of the figure-eight.*
 
-![Tracking results of the wind gust run with the wheel odometry](documentation/sim_odom_wind_gust.png)
+![Gazebo simulation, wind gust with the wheel odometry only: tracking results](documentation/sim_odom_wind_gust.png)
 
-**Summary** (`inh_smc_tuned`, figure-eight, errors measured with the true pose of Gazebo):
+**Summary of the three simulated runs** (Gazebo, `inh_smc_tuned`, figure-eight, errors measured with the true pose
+of Gazebo):
 
 | Run | Pose used by the controller | Max error | After the disturbance | RMSE |
 |---|---|---|---|---|
