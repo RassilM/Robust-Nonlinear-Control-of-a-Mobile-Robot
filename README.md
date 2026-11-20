@@ -271,6 +271,61 @@ ros2 run tb3_robust_control identify_robot                                   # o
 ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned     # tracking run
 ```
 
+### LiDAR pose smoothing (changes made for the real robot)
+
+**Problem.** The LiDAR localization matches each LDS-01 scan (5 Hz) with the recent scans, starting from the wheel
+odometry. Between two scans the pose follows the odometry; at each scan it jumped by the correction of the
+matching (4 mm median, up to 2 cm on the real robot). With `feedback:=lidar`, each jump made the angular velocity
+command jump by about 0.2 rad/s, five times per second, and with the 250 ms loop delay the real robot oscillated
+even without any disturbance.
+
+**1. Complementary filter on the published pose** (`PoseSmoother`): the odometry gives the fast motion, the LiDAR
+the slow corrections. At each odometry message $`k`$ (25 Hz), with $`o_k`$ the odometry pose, $`P^{L}_k`$ the pose
+from the last scan matching and $`\oplus`$ the composition of poses:
+
+```math
+\hat{P}^{-}_k = \hat{P}_{k-1} \oplus \left(o_{k-1}^{-1} \oplus o_k\right),
+\qquad
+\hat{P}_k = \hat{P}^{-}_k + \min\!\left(1,\ \frac{t_k - t_{k-1}}{\tau}\right)\left(P^{L}_k - \hat{P}^{-}_k\right)
+```
+
+The first step moves the published pose exactly like the odometry (no lag on the motion); the second spreads each
+correction of the scan matching over about $`\tau`$ = 0.5 s instead of applying it at once. A real slide (push,
+wind) is still seen, about 0.3 s later.
+
+**2. Odometry taken at the middle of each scan** (`scan_time_reference`): the LDS-01 stamps a scan when its
+revolution ends, so its beams were measured during the previous 0.2 s. The odometry prior of the scan matching is
+now taken at $`t_{stamp} - T_{scan}/2`$ instead of $`t_{stamp}`$ (Gazebo scans are instantaneous: unchanged in
+simulation).
+
+**Files changed** (in `src/tb3_robust_control/`):
+
+| File | Change |
+|---|---|
+| `tb3_robust_control/lidar_localization.py` | `PoseSmoother` (filter above) and `scan_time_reference` (mid-scan time) |
+| `tb3_robust_control/lidar_pose_node.py` | publishes the smoothed pose on `/lidar/odom` and `world -> odom`; parameter `smoothing`; odometry at mid-scan; startup line `LiDAR localization: smoothing 0.5 s, 10 keyframes, odometry taken at mid-scan` |
+| `launch/robot.launch.py`, `launch/simulation.launch.py` | argument `lidar_smoothing` (default 0.5 s, `0` = raw pose) |
+| `tb3_robust_control/lidar_replay.py` | on a recorded run (`record:=true`): valid LiDAR points per scan, and whether the published pose was smoothed |
+| `test/test_lidar_pose.py` | no lag on the odometry motion, a 1 cm jump spread over 2 s, a slide still seen, mid-scan time |
+
+**Check on the robot**: the startup line above must appear when launching with `lidar:=true` or `feedback:=lidar`
+(otherwise the PC runs an older version: `git pull` and rebuild). After a recorded run,
+`ros2 run tb3_robust_control lidar_replay <run>_bag` must report about 150-250 valid points per scan and a
+smoothed pose.
+
+**Measured effect:**
+
+| Where | Without smoothing | With smoothing (0.5 s) |
+|---|---|---|
+| Recorded real lap, largest jump of the published pose | 16 mm | 1.2 mm |
+| Offline simulation with the real 250 ms delay, mean \|dω/dt\| | 0.84 rad/s² | 0.24 rad/s² |
+| Gazebo, constant wind 5 N on a slippery floor, true RMSE | 88 mm | 29 mm |
+| Gazebo, 20 N gust, back below 1 cm after | 4.6 s | 5.1 s |
+| Real robot with a fan (`fan_lidar_3` → `fan_lidar_4`), mean \|dω/dt\| | 0.71 rad/s² | 0.23 rad/s² |
+
+Taking the odometry at mid-scan divided the largest heading corrections of the scan matching by 1.4 to 2 on the
+recorded real runs, without changing the measured distance (0.956 times the odometry, 0.94 with a tape measure).
+
 ### Real-robot example: fan with LiDAR localization
 
 ```bash
