@@ -181,8 +181,9 @@ disturbances, delay, sensor noise, wind gusts, wheel slip, odometry drift) are c
 See the [package README](src/tb3_robust_control/README.md) for all options, or the step-by-step
 [user guide (French)](guide.md) for every command.
 
-> **All the GIFs and plots below come from the Gazebo simulation** (simulated TurtleBot3 Burger and LDS-01
-> LiDAR in the furnished room), not from the real robot. The GIFs are the RViz window during the run.
+> **The GIFs and plots of this section come from the Gazebo simulation** (simulated TurtleBot3 Burger and LDS-01
+> LiDAR in the furnished room). The GIFs are the RViz window during the run. Real-robot results are in the
+> [Real Robot](#real-robot) section.
 
 ### Simulation example: constant wind with LiDAR localization
 
@@ -259,7 +260,8 @@ of Gazebo):
 
 ## Real Robot
 
-The same controllers run on the real TurtleBot3 Burger (ROS 2 Jazzy, PC and robot on the same network): an
+The same controllers run on the real TurtleBot3 Burger (PC with ROS 2 Jazzy, robot with ROS 2 Humble, on the same
+network): an
 identification tool measures the response of the motors and checks the controllers offline with it before any
 closed-loop run, and the run stops on large errors, odometry loss or Wi-Fi loss (velocity watchdog on the robot).
 See the [package README](src/tb3_robust_control/README.md#real-robot) and the [user guide § 9 (French)](guide.md).
@@ -268,6 +270,41 @@ See the [package README](src/tb3_robust_control/README.md#real-robot) and the [u
 ros2 run tb3_robust_control identify_robot                                   # once per robot
 ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned     # tracking run
 ```
+
+### Real-robot example: fan with LiDAR localization
+
+```bash
+ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback:=lidar record:=true \
+  run_name:=fan_lidar_4
+```
+
+A fan blows on the real TurtleBot3 Burger while it tracks the figure-eight with `inh_smc_tuned`. The controller uses
+the LiDAR localization as feedback (scan matching of the LDS-01 on recent scans, starting from the wheel odometry,
+smoothed over 0.5 s). The GIF is a replay of the recorded run (`record:=true`): real LiDAR scans and robot
+transforms from the bag, with the reference and the paths of the run.
+
+![Real robot, RViz replay: fan blowing on the robot with LiDAR feedback](documentation/real_fan_lidar_4.gif)
+
+*Real robot, RViz replay of the recorded run, 4× speed. Green: reference; blue: LiDAR pose used by the controller;
+orange: wheel odometry alone (not used), which drifts outwards because the wheels measure 50 cm for 47 cm
+travelled; red: real LiDAR scan of the room.*
+
+From 2 to 72 s the robot tracks at 12 mm on average (28 mm at most, RMSE 13.4 mm). Near the end (t ≈ 72 s) the
+LiDAR sees the robot pushed about 9 cm in 1.2 s, a slide the wheels do not measure; the controller starts bringing
+it back (error from 104 to 82 mm) when the run ends at 75 s. There is no exact pose on the real robot: errors are
+measured with the LiDAR pose.
+
+Smoothing the LiDAR pose made the difference on the real robot (the previous fan run was made without it; its scans
+also had fewer valid points):
+
+| Fan run | LiDAR pose smoothed | LiDAR points per scan | RMSE (2–72 s) | Max error | ω agitation (mean \|dω/dt\|) | Pose jumps (99 % below) |
+|---|---|---|---|---|---|---|
+| `fan_lidar_3` | no | 103 | 18.8 mm | 51 mm | 0.71 rad/s² | 13.1 mm |
+| `fan_lidar_4` | yes (0.5 s) | 152 | 13.4 mm | 28 mm | 0.23 rad/s² | 0.9 mm |
+
+![Real robot, fan with LiDAR feedback: tracking results](documentation/real_fan_lidar_4.png)
+
+*Plots of the real run: "ground truth" is the LiDAR pose here.*
 
 ## Repository Structure
 
