@@ -41,6 +41,18 @@ def transform(points, pose):
                      s * points[:, 0] + c * points[:, 1] + y], axis=1)
 
 
+def scan_time_reference(stamp, scan_time, time_increment, beams):
+    """Time at which to take the odometry pose of a scan: the middle of its revolution.
+
+    The LDS-01 driver stamps a scan when its revolution ends: its beams were measured during
+    the 0.2 s before. Taking the odometry at the stamp offsets the whole scan by half a
+    revolution (2 deg at 0.4 rad/s); taking it at the middle halved the largest heading
+    corrections on the recorded runs. Gazebo scans are instantaneous (scan_time = 0).
+    """
+    duration = scan_time if scan_time > 0.0 else max(time_increment, 0.0) * beams
+    return stamp - duration / 2.0
+
+
 def scan_to_points(ranges, angle_min, angle_increment, range_min, range_max, lidar_pose):
     """Valid beams as points in the robot frame (base_footprint)."""
     r = np.asarray(ranges, dtype=float)

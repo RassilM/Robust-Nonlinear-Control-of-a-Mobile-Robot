@@ -40,7 +40,7 @@ from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
 from .controller_node import yaw_from_quaternion
 from .lidar_localization import (compose, inverse, LidarLocalization, LocalizationConfig,
-                                 PoseSmoother, scan_to_points)
+                                 PoseSmoother, scan_time_reference, scan_to_points)
 
 REST_SPEED = 0.005      # [m/s]   the robot is at rest below these velocities...
 REST_YAW_RATE = 0.02    # [rad/s]
@@ -88,6 +88,9 @@ class LidarPoseNode(Node):
             keyframes=self.declare_parameter('keyframes', defaults.keyframes).value))
         # time constant [s] of the smoothing of the scan matching corrections (0 = none)
         self.smoother = PoseSmoother(self.declare_parameter('smoothing', 0.5).value)
+        self.get_logger().info(
+            f'LiDAR localization: smoothing {self.smoother.tau} s, '
+            f'{self.localization.cfg.keyframes} keyframes, odometry taken at mid-scan')
         self.odom = []              # (stamp, x, y, yaw), robot clock
         self.twist = (0.0, 0.0)
         self.rest_since = None
@@ -122,7 +125,8 @@ class LidarPoseNode(Node):
         self._publish()
 
     def _on_scan(self, msg):
-        odom = self._odom_at(stamp_seconds(msg.header.stamp))
+        odom = self._odom_at(scan_time_reference(stamp_seconds(msg.header.stamp), msg.scan_time,
+                                                 msg.time_increment, len(msg.ranges)))
         if odom is None:
             return
         if self.localization.pose is None:

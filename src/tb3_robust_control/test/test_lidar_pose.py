@@ -140,3 +140,19 @@ def test_imu_odometry_integrates_the_wheel_speed_along_the_imu_heading():
         LidarPoseNode._on_odom(node, odom(t, 0.1, yaw_wheels=0.3))    # wheel heading is wrong
     t, x, y, yaw = node.odom[-1]
     assert (x, y, yaw) == pytest.approx((0.0, 0.2, math.pi / 2))      # 2 s at 0.1 m/s along +y
+
+
+def test_the_odometry_is_taken_at_the_middle_of_the_scan_revolution():
+    from tb3_robust_control.lidar_localization import scan_time_reference
+    # LDS-01: stamped at the end of a 0.2 s revolution (360 beams, 0.559 ms apart)
+    assert scan_time_reference(10.0, 0.201, 5.59e-4, 360) == pytest.approx(10.0 - 0.1005)
+    assert scan_time_reference(10.0, 0.0, 5.59e-4, 360) == pytest.approx(10.0 - 0.10062)
+    assert scan_time_reference(10.0, 0.0, 0.0, 360) == 10.0          # Gazebo: instantaneous scans
+
+
+def test_the_replay_tells_whether_the_published_lidar_pose_was_smoothed():
+    from tb3_robust_control.lidar_replay import smoothed_fraction
+    raw = [(0.001 * (k // 5), 0.0, 0.0) for k in range(100)]        # changes once per scan
+    smooth = [(0.001 * k, 0.0, 0.0) for k in range(100)]           # changes at every message
+    assert smoothed_fraction(raw) == pytest.approx(0.2, abs=0.02)
+    assert smoothed_fraction(smooth) == pytest.approx(1.0)

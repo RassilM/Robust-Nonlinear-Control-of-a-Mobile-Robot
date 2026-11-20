@@ -741,7 +741,17 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
   (essai `fan_lidar_1`, figure `documentation/Figure__lidar.png`). La pose publiée suit maintenant l'odométrie et
   rejoint la pose LiDAR en 0,5 s environ : sur le tour enregistré, le plus grand saut passe de 16 mm à 1 mm, et la
   pose lissée reste à 3,5 mm (médiane) de la pose LiDAR. Une poussée est toujours vue, 0,3 s plus tard environ.
-  `lidar_smoothing:=0` revient à la pose brute.
+  `lidar_smoothing:=0` revient à la pose brute. **Vérifier au lancement** la ligne
+  `LiDAR localization: smoothing 0.5 s, 10 keyframes, odometry taken at mid-scan` : si elle n'apparaît pas, le PC
+  qui lance l'essai n'a pas la dernière version (`git pull`, puis recompiler). Les essais `fan_lidar_2` et
+  `fan_lidar_3` ont été faits sans le lissage.
+- **Instant des scans** : le LDS-01 date chaque scan à la fin de son tour (0,2 s). L'odométrie est prise au milieu du
+  tour : sur les tours enregistrés, les plus grandes corrections de cap du recalage sont divisées par 1,4 à 2.
+- **Assez de points LiDAR** : le recalage a besoin de murs et de meubles à moins de 3,5 m tout autour. Dans la pièce
+  du projet, le LDS-01 renvoie environ 250 points par scan ; pendant `fan_lidar_3`, seulement 100 (même à l'arrêt) et
+  ses corrections étaient deux fois plus bruitées. Placer le robot près des meubles, nettoyer la fenêtre du LiDAR.
+- **Contrôler un essai enregistré** (`record:=true`) : `ros2 run tb3_robust_control lidar_replay <dossier>_bag`
+  affiche le nombre de points par scan, si la pose LiDAR publiée était lissée, et rejoue le recalage hors ligne.
 - **Limites** : le LiDAR tourne à 5 Hz ; la pose est recalée sur les derniers scans (pas de carte globale), elle peut
   donc dériver lentement sur de longs essais. Elle reste bien meilleure que l'odométrie dès que le robot glisse.
 
@@ -763,7 +773,7 @@ pas) ; avec `feedback:=lidar`, il revenait à environ 4 mm de la trajectoire en 
 | `Nobody receives the commands on /cmd_vel_watchdog` ou `Nobody receives /cmd_vel_watchdog` | Lancer le chien de garde sur le robot (§ 9.3) |
 | Le robot ne bouge pas, sans erreur | Sur le robot, `ros2 topic echo /cmd_vel` doit afficher des commandes pendant l'essai ; sinon vérifier le chien de garde et le `ROS_DOMAIN_ID` |
 | `The LiDAR pose moved NN % of the distance measured by the odometry` (`lidar:=true`) | La pose LiDAR n'avance pas comme l'odométrie : elle n'est plus publiée (avec `feedback:=lidar`, le robot s'arrête). Sur le robot du projet, elle avançait de 60 % seulement. Trouver lequel des deux se trompe avec `ros2 run tb3_robust_control check_lidar_scale` : le robot avance tout droit de 50 cm (selon les roues), l'outil mesure de combien les obstacles se sont rapprochés selon le LiDAR, puis demande la distance réellement parcourue, mesurée au mètre ruban entre deux marques au sol (scotch au sol contre l'arrière du robot avant le mouvement, puis distance scotch-arrière du robot après). Vérifier aussi `LDS_MODEL` sur le robot (`LDS-01` ou `LDS-02`, selon l'étiquette du capteur) |
-| Le robot oscille ou zigzague avec `feedback:=lidar`, même sans perturbation | La pose LiDAR saute à chaque scan (5 fois par seconde) et le contrôleur réagit à chaque saut. Mettre le projet à jour : ces sauts sont maintenant lissés (`lidar_smoothing`, 0,5 s par défaut, § 9.7). S'il oscille encore, essayer `lidar_smoothing:=0.8`, et rester à l'écart du robot pendant l'essai (les personnes qui bougent perturbent le recalage) |
+| Le robot oscille ou zigzague avec `feedback:=lidar`, même sans perturbation | La pose LiDAR saute à chaque scan (5 fois par seconde) et le contrôleur réagit à chaque saut. Vérifier au lancement la ligne `LiDAR localization: smoothing 0.5 s, ...` (sinon mettre le projet à jour sur ce PC). Vérifier aussi qu'il y a assez de points LiDAR (environ 250 par scan ; `lidar_replay` sur un essai `record:=true`). S'il oscille encore, essayer `lidar_smoothing:=0.8`, et rester à l'écart du robot pendant l'essai |
 | `Safety stop: no odometry` | Wi-Fi trop faible ou coupé : rapprocher le robot du routeur |
 | `Safety stop: tracking error` ou `outside the robot area` | Le robot s'est trop écarté : vérifier l'espace libre, l'identification (§ 9.4) et les gains |
 | Le robot manque ou saute dans RViz | Les horloges du PC et du robot diffèrent : comparer `date` sur les deux et les synchroniser (`sudo apt install chrony` des deux côtés) |

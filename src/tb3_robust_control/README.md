@@ -309,6 +309,10 @@ ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
   feedback the robot stays 8-10 cm off after a push, with the LiDAR feedback it is back within ~4 mm in 8-12 s.
   The jumps of the pose at each scan (4 mm median, up to 2 cm on the real robot) are smoothed over
   `lidar_smoothing` (0.5 s): fed back raw, they made the real robot oscillate (largest jump 16 mm -> 1 mm).
+  The odometry prior of a scan is taken at the middle of its revolution (the LDS-01 stamps a scan when it
+  ends), which divides the largest heading corrections by 1.4 to 2 on the recorded runs. `lidar_replay` also
+  reports the number of valid LiDAR points per scan (about 250 in the room of the project; the matching gets
+  noisy below 150) and whether the LiDAR pose published during the recorded run was smoothed.
   `check_lidar_scale` checks the LiDAR against the odometry and a tape measure (50 cm straight move).
 - **`identify_robot`**: open-loop steps (turns on the spot up to 2 rad/s, ±20 cm forward/backward), then a fit of
   delay, first-order lag, acceleration limit and gain on each channel, and an offline simulation of `inh_smc` and

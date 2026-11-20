@@ -7,6 +7,12 @@ Reads /scan and /odom from the rosbag, runs lidar_localization exactly as lidar_
 the odometry: ratio of the distances from the start (about 0.94-0.95 on the robot of the project,
 whose wheels measure 50 cm for 47 cm), largest gap, and the gap at the end of the run. Nothing is
 published: the robot is not needed.
+
+It also checks the conditions of the run: number of valid LiDAR points per scan (about 250 in the
+room of the project; below 150 the matching gets noisy: walls beyond 3.5 m, dark surfaces or a
+dirty LiDAR window), and whether the LiDAR pose published during the run was smoothed (the
+world -> odom transform of lidar_pose_node then changes at every odometry message, not only once
+per scan).
 """
 
 import argparse
@@ -16,7 +22,7 @@ import statistics
 import sys
 
 from .lidar_localization import (compose, inverse, LidarLocalization, LocalizationConfig,
-                                 scan_to_points)
+                                 scan_time_reference, scan_to_points)
 
 LIDAR_MOUNT = (-0.032, 0.0, 0.0)     # base_footprint -> base_scan on the TurtleBot3 Burger
 
@@ -30,13 +36,21 @@ def read_bag(path):
 
     from .controller_node import yaw_from_quaternion
 
+    from tf2_msgs.msg import TFMessage
+
     reader = rosbag2_py.SequentialReader()
     reader.open(rosbag2_py.StorageOptions(uri=path, storage_id=''),
                 rosbag2_py.ConverterOptions('', ''))
-    scans, odom = [], []
+    scans, odom, live = [], [], []
     while reader.has_next():
         topic, data, _ = reader.read_next()
-        if topic == '/scan':
+        if topic == '/tf':
+            for tr in deserialize_message(data, TFMessage).transforms:
+                if (tr.header.frame_id, tr.child_frame_id) == ('world', 'odom'):
+                    q = tr.transform
+                    live.append((q.translation.x, q.translation.y,
+                                 yaw_from_quaternion(q.rotation)))
+        elif topic == '/scan':
             m = deserialize_message(data, LaserScan)
             scans.append((m.header.stamp.sec + 1e-9 * m.header.stamp.nanosec, m))
         elif topic == '/odom':
@@ -44,7 +58,18 @@ def read_bag(path):
             p = m.pose.pose
             odom.append((m.header.stamp.sec + 1e-9 * m.header.stamp.nanosec, p.position.x,
                          p.position.y, yaw_from_quaternion(p.orientation)))
-    return scans, odom
+    return scans, odom, live
+
+
+def valid_points(scan):
+    low = max(scan.range_min, 0.12)
+    return sum(1 for r in scan.ranges if math.isfinite(r) and low < r < scan.range_max)
+
+
+def smoothed_fraction(live):
+    """Fraction of the live world -> odom messages that change it (smoothed: ~1, raw: ~0.2)."""
+    changes = [math.hypot(*compose(inverse(a), b)[:2]) > 1e-6 for a, b in zip(live, live[1:])]
+    return sum(changes) / len(changes) if changes else math.nan
 
 
 def odom_at(odom, t):
@@ -62,7 +87,7 @@ def replay(scans, odom, config=LocalizationConfig()):
     start = odom_at(odom, scans[0][0])
     rows = []
     for stamp, m in scans:
-        o = odom_at(odom, stamp)
+        o = odom_at(odom, scan_time_reference(stamp, m.scan_time, m.time_increment, len(m.ranges)))
         pose = loc.update(scan_to_points(m.ranges, m.angle_min, m.angle_increment, m.range_min,
                                          m.range_max, LIDAR_MOUNT), o)
         rows.append((stamp - scans[0][0], pose, compose(inverse(start), o)))
@@ -83,10 +108,20 @@ def main(argv=None):
     parser.add_argument('bag')
     parser.add_argument('--keyframes', type=int, default=LocalizationConfig.keyframes)
     args = parser.parse_args(argv)
-    scans, odom = read_bag(args.bag)
+    scans, odom, live = read_bag(args.bag)
     if not scans or not odom:
         print('No /scan or /odom in this bag.', file=sys.stderr)
         return 1
+    points = statistics.median(valid_points(m) for _, m in scans)
+    print(f'{points:.0f} valid LiDAR points per scan (median)'
+          + ('  <- few points: walls beyond 3.5 m, dark surfaces or dirty LiDAR window?'
+             if points < 150 else ''))
+    if len(live) > 50:
+        f = smoothed_fraction(live)
+        print('LiDAR pose published during the run: '
+              + ('smoothed' if f > 0.6 else 'NOT smoothed (changes once per scan: '
+                 'lidar_smoothing:=0 or a version without the smoothing)')
+              + f' ({100 * f:.0f} % of the messages change it)')
     rows, loc = replay(scans, odom, LocalizationConfig(keyframes=args.keyframes))
     s = summary(rows)
     print(f'{len(scans)} scans, {loc.accepted} matched, {loc.rejected} rejected, '
