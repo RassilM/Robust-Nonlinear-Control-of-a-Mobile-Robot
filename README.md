@@ -149,6 +149,24 @@ after a push; $`\Upsilon_1 = 1`$ makes it fast, and $`\mu = 3`$ puts more weight
 (more damping, no overshoot when coming back). On the real TurtleBot3, `inh_smc_tuned` tracks the figure-eight with an
 RMSE of 8 mm (wheel odometry), against 25 to 27 mm with the paper's gains.
 
+**Optional delay predictor for the real robot** (`predictor:=true`). On the real TurtleBot3 a command acts about
+$`d_a`$ = 0.21 s after it is sent and the measured pose is about $`d_m`$ = 0.03 s old (open-loop identification on
+the odometry pose), so the controller corrects an error that is already 0.24 s old. Like a Smith predictor, the
+measured pose is propagated with the commands already sent, $`(v_c, \omega_c)`$, delayed by $`d_a`$ and filtered by
+the wheel lag $`T`$ = 0.09 s, from the measured pose at $`t - d_m`$ to the instant the new command acts:
+
+```math
+\dot{\hat{x}} = \hat{v}\cos\hat{\theta},\quad \dot{\hat{y}} = \hat{v}\sin\hat{\theta},\quad
+\dot{\hat{\theta}} = \hat{\omega},\qquad
+T\,\dot{\hat{v}} + \hat{v} = v_c(s - d_a),\quad T\,\dot{\hat{\omega}} + \hat{\omega} = \omega_c(s - d_a),
+\qquad s \in [\,t - d_m,\ t + d_a\,]
+```
+
+The control law above then uses $`(\hat{x}, \hat{y}, \hat{\theta}, \hat{v})`$ at $`t + d_a`$ and the reference at
+$`t + d_a`$. Offline on a model of the robot it halves the tracking error; in Gazebo with a 0.4 s delay, where the
+loop oscillates without it (mean $`|\omega - \omega_{ref}|`$ 0.165 rad/s, true RMSE 41 mm), it brings the robot back
+to the behaviour without delay (0.019 rad/s, 13 mm). Not yet tested on the real robot.
+
 ## Environment
 
 | Component | Version |

@@ -80,6 +80,7 @@ Use `--save report.png --no-show` to export without a window, or pass CSV files 
 | `plot` | `false` | open curves after tracking and save a PNG beside the CSV |
 | `nvidia_gpu` | `auto` | render the GUIs on the NVIDIA GPU of hybrid laptops (`auto` if `nvidia-smi` exists, `true`, `false`) |
 | `auto_shutdown` | `false` | stop everything at the end of the run |
+| `predictor`, `predictor_delay` | `false`, `0.21` | delay predictor (see [Real robot](#real-robot)); use with `scenario:=real_robot_delay` |
 | `log_dir`, `run_name` | `~/rnc_results`, auto | where and under which name the run is saved |
 
 Controller gains, trajectory sizes and the robot area are in [`config/controllers.yaml`](config/controllers.yaml).
@@ -124,6 +125,7 @@ times are counted from the start of the tracking run.
 | `wind_constant` | steady 3 N force towards world +y from t = 10 s; use `wheel_friction:=0.3` |
 | `wind_turbulent` | mean 2 N force towards world +y plus Gaussian fluctuations (1.5 N per axis, every 0.5 s); use `wheel_friction:=0.3` |
 | `combined` | all of the above, moderate levels |
+| `real_robot_delay` | response delay of the real TurtleBot3: commands act 0.21 s late, 0.09 s lag (to test `predictor:=true`) |
 
 ```bash
 ros2 launch tb3_robust_control simulation.launch.py scenario:=wind_gust
@@ -324,6 +326,16 @@ ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
   (`measured_velocity:=false`; offline, `inh_smc_tuned` max error 34 mm instead of 52 mm). The robot lags the
   reference by about v × delay (2.5 cm at 0.1 m/s). The old driver does not wrap the IMU heading difference:
   `identify_robot` ignores the resulting yaw-rate jumps.
+- **Delay predictor** (`predictor:=true`, `delay_predictor.py`): open-loop identification on the odometry
+  *pose* gives 215-250 ms of delay and a 90-100 ms lag, of which only about 30 ms are on the measurement side
+  (transport and 25 Hz sampling): a command acts about 0.21 s after it is sent. The measured pose is propagated
+  with the unicycle model and the commands already sent (delayed, lagged) up to the instant the new command acts,
+  and compared, with the predicted velocities, to the reference at that instant (`predictor_delay`, default
+  0.24 s). Offline on a model of the robot it halves the tracking error (RMSE 4.5 -> 1.8 mm, 6.4 -> 3.2 mm with a
+  0.4 s delay). In Gazebo with `real_robot_delay` it changes nothing (the controller already compensates 0.21 s);
+  with a 0.4 s delay it removes the oscillations (mean |ω - ω_ref| 0.165 -> 0.019 rad/s, true RMSE 41 -> 13 mm).
+  It does not reduce the noise of the LiDAR pose (that is the smoothing) and returns from a push 0.2-0.3 s later.
+  Not yet tested on the real robot.
 - **Safety**: stop when the tracking error exceeds 0.3 m, when the robot leaves the area by more than 0.2 m or
   when the odometry is lost for 0.5 s (`controller_node` parameters `safety.*`, off in simulation); zero velocity on
   Ctrl+C; on the robot, `cmd_vel_watchdog.py` stops the robot when the PC commands stop for 0.3 s (the TurtleBot3

@@ -686,6 +686,24 @@ driver, la référence repart de la nouvelle position. Répéter chaque essai **
 Tous les arguments : `ros2 launch tb3_robust_control robot.launch.py --show-args`. Les scénarios de vent et de
 poussée (`wind_*`, `push_lateral`, `combined`) sont refusés : la force est appliquée par Gazebo.
 
+**Prédicteur de retard** (`predictor:=true`, à essayer) : le robot ne réagit à une commande qu'environ 0,21 s après
+son envoi (moteurs), et la position mesurée arrive 0,03 s après la mesure : le contrôleur corrige donc une erreur
+vieille de 0,24 s. Avec le prédicteur, la position mesurée est avancée avec les commandes déjà envoyées jusqu'à
+l'instant où la nouvelle commande agira, et comparée à la référence à cet instant. Au lancement, la ligne
+`Tracking started. Delay predictor: 0.24 s (reference 0.21 s ahead)` confirme qu'il est actif. Hors ligne, sur un
+modèle du robot, il divise l'erreur de suivi par 2 et évite les oscillations quand le retard grandit (Wi-Fi
+chargé) ; il ne réduit pas le bruit de la position LiDAR (c'est le rôle du lissage, § 9.7). Pour comparer, faire
+les mêmes essais sans et avec :
+
+```bash
+ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback:=lidar run_name:=pred_off_1
+ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback:=lidar predictor:=true run_name:=pred_on_1
+```
+
+Le retard vient de l'identification (§ 9.4) : `predictor_delay:=0.24` par défaut. En simulation, le scénario
+`real_robot_delay` ajoute ce retard aux commandes pour tester le prédicteur dans Gazebo :
+`ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned scenario:=real_robot_delay predictor:=true`.
+
 ### 9.6 Perturbations physiques
 
 | Perturbation | Comment | Mesurée par l'odométrie ? | Par le LiDAR (§ 9.7) ? |
