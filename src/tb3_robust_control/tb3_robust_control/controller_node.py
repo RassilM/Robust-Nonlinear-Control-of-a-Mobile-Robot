@@ -37,6 +37,7 @@ from visualization_msgs.msg import Marker
 
 from .controllers import (make_controller, RobotState, saturate_box, saturate_diamond,
                           wrap_angle)
+from .delay_predictor import DelayPredictor
 from .metrics import compute_metrics, format_metrics
 from .trajectories import make_trajectory
 
@@ -85,6 +86,11 @@ class TrackingControllerNode(Node):
         self.safety_max_error = p('safety.max_error', 0.0)       # [m], 0 = off
         self.safety_zone_margin = p('safety.zone_margin', -1.0)  # [m], < 0 = off
         self.safety_odom_timeout = p('safety.odom_timeout', 0.0)  # [s], 0 = off
+        # Delay predictor (real robot): control the pose the robot will have when the command acts
+        delay = p('predictor.delay', 0.0)                        # [s], 0 = off
+        self.predictor = DelayPredictor(
+            delay, p('predictor.measurement_delay', 0.03), p('predictor.lag', 0.09)) \
+            if delay > 0.0 else None
         # world -> base_footprint from the true pose, for RViz (simulation). On the real robot
         # base_footprint already has a parent (odom, from the robot driver).
         self.publish_robot_tf = p('publish_robot_tf', True)
@@ -231,8 +237,12 @@ class TrackingControllerNode(Node):
                 return
             self.t0 = now
             self.controller.reset(self.trajectory.sample(0.0))
+            if self.predictor is not None:
+                self.predictor.reset()
             self._publish_reference_path()
-            self.get_logger().info('Tracking started.')
+            self.get_logger().info('Tracking started.' + (
+                f' Delay predictor: {self.predictor.delay:.2f} s (reference '
+                f'{self.predictor.lead:.2f} s ahead)' if self.predictor is not None else ''))
         t = now - self.t0
         if t > self.duration:
             self._finish()
@@ -252,9 +262,16 @@ class TrackingControllerNode(Node):
             self.get_logger().error(f'Safety stop: {violation}. The robot is stopped.')
             self._finish(reason=violation)
             return
-        v, w = self.controller.compute(dt, meas, ref)
+        if self.predictor is not None:
+            # pose when this command acts, compared with the reference at that time
+            v, w = self.controller.compute(dt, self.predictor.predict(now, meas),
+                                           self.trajectory.sample(t + self.predictor.lead))
+        else:
+            v, w = self.controller.compute(dt, meas, ref)
         v, w = self._saturate(v, w)
         self.controller.notify_applied(v, w)
+        if self.predictor is not None:
+            self.predictor.record(now, v, w)
         self._publish_cmd(v, w)
 
         # Without a recent true pose (none on the real robot, or LiDAR pose withdrawn), the

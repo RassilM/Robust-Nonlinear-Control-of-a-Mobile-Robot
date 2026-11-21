@@ -39,6 +39,8 @@ class OfflineConfig:
     seed: int = 0
     yaw_accel_limit: float = 0.0   # max yaw acceleration [rad/s^2] (wheel slip), 0 = none
     slip_coupling: bool = False    # yaw-rate lag turned into linear motion (Gazebo TurtleBot3)
+    cmd_delay_steps: int = 0       # actuation delay: a command acts N control periods after sent
+    predictor: object = None       # DelayPredictor: control the predicted pose (ref. at t + lead)
 
 
 # Response of the Gazebo TurtleBot3 Burger with wheel_friction 1.0 (see the module docstring).
@@ -55,8 +57,11 @@ def simulate(controller, trajectory, cfg: OfflineConfig = OfflineConfig()):
     th = ref0.theta + cfg.initial_offset[2]
     v_real, w_real, v_body = 0.0, 0.0, 0.0
     controller.reset(ref0)
+    if cfg.predictor is not None:
+        cfg.predictor.reset()
     rng = random.Random(cfg.seed)
     measurements = deque()
+    sent = deque()                  # commands on their way to the wheels (actuation delay)
     log = []
     steps = int(cfg.duration * cfg.control_rate)
     for k in range(steps):
@@ -71,11 +76,19 @@ def simulate(controller, trajectory, cfg: OfflineConfig = OfflineConfig()):
         measurements.append(held)
         while len(measurements) > cfg.meas_delay_steps + 1:
             measurements.popleft()
-        v_cmd, w_cmd = controller.compute(dt, measurements[0], ref)
+        if cfg.predictor is not None:
+            state = cfg.predictor.predict(t, measurements[0])
+            v_cmd, w_cmd = controller.compute(dt, state, trajectory.sample(t + cfg.predictor.lead))
+        else:
+            v_cmd, w_cmd = controller.compute(dt, measurements[0], ref)
         v_cmd, w_cmd = saturate_diamond(v_cmd, w_cmd, cfg.v_max, cfg.half_track)
         controller.notify_applied(v_cmd, w_cmd)
+        if cfg.predictor is not None:
+            cfg.predictor.record(t, v_cmd, w_cmd)
         log.append({'t': t, 'ref': ref, 'x': x, 'y': y, 'theta': th,
                     'v_cmd': v_cmd, 'w_cmd': w_cmd})
+        sent.append((v_cmd, w_cmd))
+        v_cmd, w_cmd = sent.popleft() if len(sent) > cfg.cmd_delay_steps else (0.0, 0.0)
         for j in range(cfg.substeps):
             tj = t + j * h
             dv, dw = cfg.disturbance(tj) if cfg.disturbance else (0.0, 0.0)

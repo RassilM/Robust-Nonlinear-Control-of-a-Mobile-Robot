@@ -54,6 +54,10 @@ ARGUMENTS = [
     ('run_name', '', 'file name of the run logs (default: <date>_<controller>_<trajectory>_<scenario>)'),
     ('auto_shutdown', 'false', 'stop everything at the end of the run (batch experiments)'),
     ('params_file', '', 'controller parameters (default: config/controllers.yaml)'),
+    ('predictor', 'false', 'delay predictor: control the pose the robot will have when the '
+     'command acts (useful with a delayed actuation, e.g. scenario:=real_robot_delay)'),
+    ('predictor_delay', '0.21', 'delay predictor: delay of the commands [s] (no measurement delay '
+     'in Gazebo)'),
 ]
 
 CASTER_FRICTION = """
@@ -208,6 +212,9 @@ def launch_setup(context):
             'run_name': arg['run_name'],
             'auto_shutdown': arg['auto_shutdown'].lower() == 'true',
             'plot_results': arg['plot'].lower() == 'true',
+            'predictor.delay': float(arg['predictor_delay'])
+            if arg['predictor'].lower() == 'true' else 0.0,
+            'predictor.measurement_delay': 0.0,
         }])
     actions.append(controller)
     gpu_env = gpu_environment(arg['nvidia_gpu'])

@@ -1,0 +1,9 @@
+# Response delay of the real TurtleBot3 (open-loop identification on the odometry pose):
+# a command acts about 0.21 s after it is sent, then the wheel velocities follow it with a
+# first-order lag of about 0.09 s. Used to test the delay predictor in Gazebo:
+#   ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned \
+#     scenario:=real_robot_delay predictor:=true predictor_delay:=0.21
+disturbance_injector:
+  ros__parameters:
+    actuator.delay: 0.21      # [s] pure delay of the commands
+    actuator.lag_tau: 0.09    # [s] first-order lag of the wheel velocities

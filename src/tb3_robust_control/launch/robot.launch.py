@@ -50,6 +50,10 @@ ARGUMENTS = [
      'scan (0 = none; raw jumps make the robot oscillate with feedback:=lidar)'),
     ('feedback', 'odom', 'pose used by the controller: odom (wheels + IMU) | lidar (LiDAR '
      'localization, implies lidar:=true)'),
+    ('predictor', 'false', 'delay predictor: control the pose the robot will have when the '
+     'command acts (the real robot responds about 0.24 s after a command), not the measured one'),
+    ('predictor_delay', '0.24', 'delay predictor: total delay command -> measured pose [s] '
+     '(identify_robot)'),
     ('max_error', '0.3', 'safety: stop when the measured tracking error exceeds this value [m]'),
     ('zone_margin', '0.2', 'safety: stop when the robot leaves the robot area by more than this [m]'),
     ('watchdog', 'true', 'send the commands through the watchdog running on the robot '
@@ -107,7 +111,8 @@ def launch_setup(context):
     actions = [
         LogInfo(msg=(f"[tb3_robust_control] REAL ROBOT: controller={arg['controller']} "
                      f"trajectory={arg['trajectory']} scenario={scenario_name} "
-                     f"duration={arg['duration']} s feedback={arg['feedback']} lidar={lidar}. "
+                     f"duration={arg['duration']} s feedback={arg['feedback']} lidar={lidar} "
+                     f"predictor={arg['predictor']}. "
                      'The reference starts at the current pose of the robot and stays within '
                      f'{radius:.2f} m of it. Ctrl+C stops the robot.')),
         Node(package='tb3_robust_control', executable='disturbance_node', output='screen',
@@ -135,6 +140,8 @@ def launch_setup(context):
                  'safety.max_error': float(arg['max_error']),
                  'safety.zone_margin': float(arg['zone_margin']),
                  'safety.odom_timeout': 0.5,
+                 'predictor.delay': float(arg['predictor_delay'])
+                 if arg['predictor'].lower() == 'true' else 0.0,
                  **overrides,
              }]),
     ]
