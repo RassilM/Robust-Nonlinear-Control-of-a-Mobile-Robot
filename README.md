@@ -164,8 +164,8 @@ T\,\dot{\hat{v}} + \hat{v} = v_c(s - d_a),\quad T\,\dot{\hat{\omega}} + \hat{\om
 
 The control law above then uses $`(\hat{x}, \hat{y}, \hat{\theta}, \hat{v})`$ at $`t + d_a`$ and the reference at
 $`t + d_a`$. Offline on a model of the robot it halves the tracking error; in Gazebo with a 0.4 s delay, where the
-loop oscillates without it (mean $`|\omega - \omega_{ref}|`$ 0.165 rad/s, true RMSE 41 mm), it brings the robot back
-to the behaviour without delay (0.019 rad/s, 13 mm). Not yet tested on the real robot.
+loop oscillates without it (mean $`|\omega - \omega_{ref}|`$ 0.165 rad/s, error seen by the controller 5.9 mm), it
+brings the robot back to the behaviour without delay (0.019 rad/s, 1.6 mm). Not yet tested on the real robot.
 
 ## Environment
 

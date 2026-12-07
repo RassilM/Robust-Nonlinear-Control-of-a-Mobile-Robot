@@ -333,7 +333,9 @@ ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
   and compared, with the predicted velocities, to the reference at that instant (`predictor_delay`, default
   0.24 s). Offline on a model of the robot it halves the tracking error (RMSE 4.5 -> 1.8 mm, 6.4 -> 3.2 mm with a
   0.4 s delay). In Gazebo with `real_robot_delay` it changes nothing (the controller already compensates 0.21 s);
-  with a 0.4 s delay it removes the oscillations (mean |ω - ω_ref| 0.165 -> 0.019 rad/s, true RMSE 41 -> 13 mm).
+  with a 0.4 s delay it removes the oscillations (mean |ω - ω_ref| 0.165 -> 0.019 rad/s, error seen by the
+  controller 5.9 -> 1.6 mm; with `feedback:=odom` the true error is dominated by the drift of the simulated
+  odometry, which changes from run to run).
   It does not reduce the noise of the LiDAR pose (that is the smoothing) and returns from a push 0.2-0.3 s later.
   Not yet tested on the real robot.
 - **Safety**: stop when the tracking error exceeds 0.3 m, when the robot leaves the area by more than 0.2 m or
