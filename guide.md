@@ -740,6 +740,15 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
 # 4. Vent : ventilateur posé à côté de la trajectoire, mêmes commandes avec run_name:=fan_odom_1 / fan_lidar_1
 ```
 
+**Résultat avec un ventilateur** (essais `fan_odom_1` et `fan_lidar_5`, même départ, même ventilateur ; figure
+`documentation/real_fan_odom_vs_lidar.png`) : vers 16-20 s, le ventilateur fait glisser le robot d'environ 11 cm.
+- Avec l'odométrie, le contrôleur ne le voit pas : il annonce 7 mm d'erreur alors que le robot reste à 5-15 cm de la
+  trajectoire (erreur réelle 98 mm).
+- Avec le LiDAR, chaque poussée est corrigée en moins de 4 s (erreur réelle 25 mm, quatre fois moins).
+
+Pour que l'essai odométrie montre une différence, le robot doit **glisser** : avec un ventilateur faible, les moteurs
+tiennent leur vitesse et l'odométrie voit tout.
+
 - **Poussée** : vers 20 s et 45 s, pousser le robot **sur le côté**, d'un coup bref et franc (quelques cm), puis
   s'écarter aussitôt. Les mêmes instants pour tous les essais permettent de comparer.
 - **Pendant l'essai, rester à l'écart** : le LiDAR voit les jambes des personnes qui bougent autour du robot, ce qui

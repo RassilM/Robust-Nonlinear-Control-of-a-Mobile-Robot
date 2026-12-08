@@ -379,6 +379,53 @@ also had fewer valid points):
 
 *Plots of the real run: "ground truth" is the LiDAR pose here.*
 
+### Real-robot comparison: fan with the wheel odometry vs the LiDAR localization
+
+```bash
+# controller on the wheel odometry; the LiDAR localization only measures the real position
+ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false lidar:=true record:=true \
+  run_name:=fan_odom_1
+# controller on the LiDAR localization
+ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback:=lidar record:=true \
+  run_name:=fan_lidar_5
+```
+
+Two runs a few minutes apart, from the same start mark, with the same fan, stronger than in `fan_lidar_4`: it makes
+the robot slide. Only the pose used by the controller changes. In both runs the LiDAR localization runs and gives
+the real position of the robot.
+
+| Feedback: wheel odometry (`fan_odom_1`) | Feedback: LiDAR localization (`fan_lidar_5`) |
+|---|---|
+| ![Real robot, RViz replay: fan with the wheel odometry as feedback](documentation/real_fan_odom_1.gif) | ![Real robot, RViz replay: fan with the LiDAR localization as feedback](documentation/real_fan_lidar_5.gif) |
+
+*Real robot, RViz replays of the recorded runs, 4× speed. Green: reference; blue: LiDAR pose (real position of the
+robot); orange: wheel odometry; red: LiDAR scan. Left, the controller follows the odometry, whose thin orange path
+stays inside the green reference, while the robot (blue) is pushed away. Right, the controller follows the blue path
+and the odometry drifts outwards: it absorbs the corrections of the slides.*
+
+![Real robot, fan: real path and tracking error with the wheel odometry and with the LiDAR localization as feedback](documentation/real_fan_odom_vs_lidar.png)
+
+Between 16 and 20 s the fan makes the robot slide by about 11 cm in both runs: the gap between the LiDAR pose and the
+wheel odometry jumps by that amount. The wheels do not measure it.
+
+- **Wheel odometry as feedback**: the controller does not see the slide. It reports 7 mm RMSE while the robot stays 5
+  to 15 cm away from the reference for the rest of the lap (real RMSE 98 mm).
+- **LiDAR localization as feedback**: each push is seen and corrected. After the three peaks (92, 52 and 49 mm) the
+  error is back below 2 cm in 3.8, 2.7 and 0.8 s. The real RMSE is 25 mm, four times smaller.
+
+| Run (2–68 s) | Feedback | Error seen by the controller (RMSE) | Real error: RMSE / mean / max | Time with a real error > 5 cm |
+|---|---|---|---|---|
+| `fan_odom_1` | wheel odometry | 7 mm | 98 / 90 / 149 mm | 77 % |
+| `fan_lidar_5` | LiDAR localization | 25 mm (same pose) | 25 / 19 / 92 mm | 5 % |
+
+Real errors are measured with the LiDAR pose (there is no exact pose on the real robot). Both runs had about 128
+valid LiDAR points per scan (about 250 in a clear room), so the LiDAR pose was noisier than in `fan_lidar_4`. This
+explains part of the agitation of ω with the LiDAR feedback.
+
+The table stops at 68 s. At 69–71 s, in both runs, the fan stands right in front of the robot (13 cm from the
+LiDAR). It turns the robot 26° clockwise in one second, against the command, and the IMU measures it: the fan
+deflects the robot (17 cm in `fan_lidar_5`). Over the whole lap, the real RMSE is 95 mm with the odometry and 44 mm with the LiDAR.
+
 ## Repository Structure
 
 ```
