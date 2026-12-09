@@ -740,18 +740,25 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
 # 4. Vent : ventilateur posé à côté de la trajectoire, mêmes commandes avec run_name:=fan_odom_1 / fan_lidar_1
 ```
 
-**Résultat avec un ventilateur** (essais `fan_odom_1` et `fan_lidar_5`, même départ, même ventilateur ; figure
-`documentation/real_fan_odom_vs_lidar.png`) : vers 16-20 s, le ventilateur fait glisser le robot d'environ 11 cm.
+**Résultat avec un souffleur de feuilles** (essais `fan_odom_1` et `fan_lidar_5`, même départ ; une personne
+souffle sur le robot avec un souffleur sans fil en tournant autour ; figure `documentation/real_fan_odom_vs_lidar.png`,
+vidéos synchronisées avec le replay RViz `documentation/real_fan_odom_1_video.mp4` et `real_fan_lidar_5_video.mp4`) :
+vers 16-20 s, le souffleur fait glisser le robot d'environ 11 cm.
 - Avec l'odométrie, le contrôleur ne le voit pas : il annonce 7 mm d'erreur alors que le robot reste à 5-15 cm de la
   trajectoire (erreur réelle 98 mm).
 - Avec le LiDAR, chaque poussée est corrigée en moins de 4 s (erreur réelle 25 mm, quatre fois moins).
 
-**Résultat avec des poussées à la main** (essai `push_lidar_2`, contrôleur sur le LiDAR ; figure
-`documentation/real_push_lidar_2.png`) : cinq poussées brèves, de côtés différents, font glisser le robot de 4 à
-6 cm chacune. Chaque poussée est vue et corrigée : l'erreur culmine entre 26 et 55 mm, puis revient sous 2 cm 1 à
-2 s après la poussée (sauf après la quatrième, interrompue par la cinquième 3 s plus tard). Sur tout le tour : RMSE 19,5 mm, erreur maximale 55 mm, aucun arrêt de sécurité. Les poussées se retrouvent
-dans le bag (`record:=true`) : saut de l'écart entre la pose LiDAR et l'odométrie, main vue à 20-25 cm du LiDAR,
-rotation mesurée par l'IMU.
+**Résultat avec des poussées au pied** (essai `push_lidar_2`, contrôleur sur le LiDAR ; figure
+`documentation/real_push_lidar_2.png`, vidéo synchronisée `documentation/real_push_lidar_2_video.mp4`) : cinq
+poussées brèves, de côtés différents, font glisser le robot de 4 à 6 cm chacune. Chaque poussée est vue et
+corrigée : l'erreur culmine entre 26 et 55 mm, puis revient sous 2 cm 1 à 2 s après la poussée (sauf après la
+quatrième, interrompue par la cinquième 3 s plus tard). Sur tout le tour : RMSE 19,5 mm, erreur maximale 55 mm,
+aucun arrêt de sécurité. Les poussées se retrouvent dans le bag (`record:=true`) : saut de l'écart entre la pose
+LiDAR et l'odométrie, pied vu à 20-25 cm du LiDAR, rotation mesurée par l'IMU.
+
+Avant la troisième poussée (33-36 s), la vidéo montre la personne qui s'approche du robot **sans le toucher** : ses
+jambes, à 50 cm du LiDAR, faussent pourtant le recalage. La pose LiDAR s'écarte d'environ 5 cm de l'odométrie et
+l'erreur vue par le contrôleur monte de 11 à 41 mm, alors que le robot filmé suit l'odométrie.
 
 Pour que l'essai odométrie montre une différence, le robot doit **glisser** : avec un ventilateur faible, les moteurs
 tiennent leur vitesse et l'odométrie voit tout.
@@ -759,7 +766,7 @@ tiennent leur vitesse et l'odométrie voit tout.
 - **Poussée** : vers 20 s et 45 s, pousser le robot **sur le côté**, d'un coup bref et franc (quelques cm), puis
   s'écarter aussitôt. Les mêmes instants pour tous les essais permettent de comparer.
 - **Pendant l'essai, rester à l'écart** : le LiDAR voit les jambes des personnes qui bougent autour du robot, ce qui
-  perturbe le recalage.
+  perturbe le recalage (mesuré dans `push_lidar_2` : 5 cm d'erreur de pose quand une personne s'approche à 50 cm).
 - La pièce doit avoir des murs et des meubles à moins de 3,5 m (portée du LDS-01).
 - Le robot démarre 4 s après le lancement. Les arrêts de sécurité restent actifs.
 - **LiDAR monté tourné** : `ros2 run tb3_robust_control check_lidar_scale` fait avancer le robot de 50 cm et
@@ -793,7 +800,7 @@ tiennent leur vitesse et l'odométrie voit tout.
   constante de temps fixe plus longue, et l'EKF se comporte comme le lissage fixe, avec un cap un peu plus calme.
   Dans Gazebo (rafale de 20 N), l'EKF suit mieux que le lissage fixe (5,4 mm au lieu de 8,9 mm avant la rafale,
   retour sous 1 cm 4 s plus tôt) pour 10 % d'agitation en plus : c'est la fusion à essayer ensuite sur le robot,
-  avec le même essai ventilateur que `fan_lidar_5` (`feedback:=lidar lidar_fusion:=ekf`).
+  avec le même essai au souffleur que `fan_lidar_5` (`feedback:=lidar lidar_fusion:=ekf`).
   Pour comparer les trois sur un essai enregistré : `ros2 run tb3_robust_control lidar_replay <dossier>_bag --fusions`.
 - **Contrôler un essai enregistré** (`record:=true`) : `ros2 run tb3_robust_control lidar_replay <dossier>_bag`
   affiche le nombre de points par scan, si la pose LiDAR publiée était lissée, et rejoue le recalage hors ligne.

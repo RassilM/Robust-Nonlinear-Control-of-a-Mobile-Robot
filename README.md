@@ -432,45 +432,10 @@ the real slide by 10 to 16 cm: the LiDAR sees the slide, but each correction is 
 
 **Conclusion.** The default stays `smoother` 0.5 s, validated on the real robot. On the recorded real runs the EKF
 gives the same pose with a slightly calmer heading, and in Gazebo it tracks better: `lidar_fusion:=ekf` is the one
-to try next on the real robot (same fan run as `fan_lidar_5`). The adaptive smoothing is not worth it: on the real
+to try next on the real robot (same leaf-blower run as `fan_lidar_5`). The adaptive smoothing is not worth it: on the real
 robot, the quality of a scan does not predict the noise of its LiDAR pose.
 
-### Real-robot example: fan with LiDAR localization
-
-```bash
-ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback:=lidar record:=true \
-  run_name:=fan_lidar_4
-```
-
-A fan blows on the real TurtleBot3 Burger while it tracks the figure-eight with `inh_smc_tuned`. The controller uses
-the LiDAR localization as feedback (scan matching of the LDS-01 on recent scans, starting from the wheel odometry,
-smoothed over 0.5 s). The GIF is a replay of the recorded run (`record:=true`): real LiDAR scans and robot
-transforms from the bag, with the reference and the paths of the run.
-
-![Real robot, RViz replay: fan blowing on the robot with LiDAR feedback](documentation/real_fan_lidar_4.gif)
-
-*Real robot, RViz replay of the recorded run, 4× speed. Green: reference; blue: LiDAR pose used by the controller;
-orange: wheel odometry alone (not used), which drifts outwards because the wheels measure 50 cm for 47 cm
-travelled; red: real LiDAR scan of the room.*
-
-From 2 to 72 s the robot tracks at 12 mm on average (28 mm at most, RMSE 13.4 mm). Near the end (t ≈ 72 s) the
-LiDAR sees the robot pushed about 9 cm in 1.2 s, a slide the wheels do not measure; the controller starts bringing
-it back (error from 104 to 82 mm) when the run ends at 75 s. There is no exact pose on the real robot: errors are
-measured with the LiDAR pose.
-
-Smoothing the LiDAR pose made the difference on the real robot (the previous fan run was made without it; its scans
-also had fewer valid points):
-
-| Fan run | LiDAR pose smoothed | LiDAR points per scan | RMSE (2–72 s) | Max error | ω agitation (mean \|dω/dt\|) | Pose jumps (99 % below) |
-|---|---|---|---|---|---|---|
-| `fan_lidar_3` | no | 103 | 18.8 mm | 51 mm | 0.71 rad/s² | 13.1 mm |
-| `fan_lidar_4` | yes (0.5 s) | 152 | 13.4 mm | 28 mm | 0.23 rad/s² | 0.9 mm |
-
-![Real robot, fan with LiDAR feedback: tracking results](documentation/real_fan_lidar_4.png)
-
-*Plots of the real run: "ground truth" is the LiDAR pose here.*
-
-### Real-robot comparison: fan with the wheel odometry vs the LiDAR localization
+### Real-robot comparison: leaf blower with the wheel odometry vs the LiDAR localization
 
 ```bash
 # controller on the wheel odometry; the LiDAR localization only measures the real position
@@ -481,23 +446,39 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
   run_name:=fan_lidar_5
 ```
 
-Two runs a few minutes apart, from the same start mark, with the same fan, stronger than in `fan_lidar_4`: it makes
-the robot slide. Only the pose used by the controller changes. In both runs the LiDAR localization runs and gives
-the real position of the robot.
+Two runs a few minutes apart, from the same start mark. A person blows on the robot with a cordless leaf blower,
+moving around it; the blower is strong enough to make the robot slide. Only the pose used by the controller changes.
+In both runs the LiDAR localization runs and gives the real position of the robot.
 
-| Feedback: wheel odometry (`fan_odom_1`) | Feedback: LiDAR localization (`fan_lidar_5`) |
-|---|---|
-| ![Real robot, RViz replay: fan with the wheel odometry as feedback](documentation/real_fan_odom_1.gif) | ![Real robot, RViz replay: fan with the LiDAR localization as feedback](documentation/real_fan_lidar_5.gif) |
+Each run was filmed. Below, the video (left) is synchronized with an RViz replay of the data recorded during the run
+(right: real LiDAR scans and robot transforms from the bag, with the reference and the paths of the run). The clock
+at the top right is the run time.
 
-*Real robot, RViz replays of the recorded runs, 4× speed. Green: reference; blue: LiDAR pose (real position of the
-robot); orange: wheel odometry; red: LiDAR scan. Left, the controller follows the odometry, whose thin orange path
-stays inside the green reference, while the robot (blue) is pushed away. Right, the controller follows the blue path
-and the odometry drifts outwards: it absorbs the corrections of the slides.*
+**Feedback: wheel odometry (`fan_odom_1`)**
 
-![Real robot, fan: real path and tracking error with the wheel odometry and with the LiDAR localization as feedback](documentation/real_fan_odom_vs_lidar.png)
+![Real robot, leaf blower with the wheel odometry as feedback: video and synchronized RViz replay](documentation/real_fan_odom_1_video.gif)
 
-Between 16 and 20 s the fan makes the robot slide by about 11 cm in both runs: the gap between the LiDAR pose and the
-wheel odometry jumps by that amount. The wheels do not measure it.
+**Feedback: LiDAR localization (`fan_lidar_5`)**
+
+![Real robot, leaf blower with the LiDAR localization as feedback: video and synchronized RViz replay](documentation/real_fan_lidar_5_video.gif)
+
+*4× speed. Real-time videos with sound: [wheel odometry](documentation/real_fan_odom_1_video.mp4),
+[LiDAR localization](documentation/real_fan_lidar_5_video.mp4). RViz: green: reference; blue: LiDAR pose (real
+position of the robot); orange: wheel odometry; red: LiDAR scan (the blower appears in it when it comes close). With
+the odometry as feedback, the thin orange path stays inside the green reference while the robot (blue) is pushed
+away. With the LiDAR, the controller follows the blue path and the odometry drifts outwards: it absorbs the
+corrections of the slides.*
+
+**How the videos are synchronized.** The phone videos carry no usable timestamp. The robot is tracked in the video
+(dark blob; the motion of the hand-held camera is compensated with ORB features and a homography of the floor), and
+its start and its stop are matched with the wheel odometry of the bag: the robot starts moving 0.15 s after the first
+command and stops at t = 75.3 s. The start and the stop give the same offset within 0.02 to 0.12 s. The blower at
+70 s and the pushes of the next section appear at the same time in both panels.
+
+![Real robot, leaf blower: real path and tracking error with the wheel odometry and with the LiDAR localization as feedback](documentation/real_fan_odom_vs_lidar.png)
+
+Between 16 and 20 s the blower makes the robot slide by about 11 cm in both runs: the gap between the LiDAR pose and
+the wheel odometry jumps by that amount. The wheels do not measure it.
 
 - **Wheel odometry as feedback**: the controller does not see the slide. It reports 7 mm RMSE while the robot stays 5
   to 15 cm away from the reference for the rest of the lap (real RMSE 98 mm).
@@ -510,14 +491,15 @@ wheel odometry jumps by that amount. The wheels do not measure it.
 | `fan_lidar_5` | LiDAR localization | 25 mm (same pose) | 25 / 19 / 92 mm | 5 % |
 
 Real errors are measured with the LiDAR pose (there is no exact pose on the real robot). Both runs had about 128
-valid LiDAR points per scan (about 250 in a clear room), so the LiDAR pose was noisier than in `fan_lidar_4`. This
-explains part of the agitation of ω with the LiDAR feedback.
+valid LiDAR points per scan (about 250 in a clear room), so the LiDAR pose was noisier than usual. This explains
+part of the agitation of ω with the LiDAR feedback.
 
-The table stops at 68 s. At 69–71 s, in both runs, the fan stands right in front of the robot (13 cm from the
-LiDAR). It turns the robot 26° clockwise in one second, against the command, and the IMU measures it: the fan
-deflects the robot (17 cm in `fan_lidar_5`). Over the whole lap, the real RMSE is 95 mm with the odometry and 44 mm with the LiDAR.
+The table stops at 68 s. At 69–71 s, in both runs, the nozzle of the blower is right in front of the robot (13 cm
+from the LiDAR, visible in the videos). It turns the robot 26° clockwise in one second, against the command, and the
+IMU measures it: the blower deflects the robot (17 cm in `fan_lidar_5`). Over the whole lap, the real RMSE is 95 mm
+with the odometry and 44 mm with the LiDAR.
 
-### Real-robot example: pushes by hand with LiDAR localization
+### Real-robot example: pushes with the foot, LiDAR localization as feedback
 
 ```bash
 ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback:=lidar record:=true \
@@ -525,45 +507,50 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
 ```
 
 The robot tracks the figure-eight with `inh_smc_tuned` and the LiDAR localization as feedback (smoothed over
-0.5 s, the default `lidar_fusion:=smoother`). During the lap it is pushed by hand five times, from different
-sides: short shoves of about half a second that make it slide by 4 to 6 cm. The wheels do not measure such a
-slide; the LiDAR does.
+0.5 s, the default `lidar_fusion:=smoother`). During the lap a person pushes it with the foot five times, from
+different sides: short pushes of about half a second that make it slide by 4 to 6 cm. The wheels do not measure
+such a slide; the LiDAR does.
 
-![Real robot, RViz replay: pushed by hand five times with LiDAR feedback](documentation/real_push_lidar_2.gif)
+![Real robot, pushes with the foot and LiDAR feedback: video and synchronized RViz replay](documentation/real_push_lidar_2_video.gif)
 
-*Real robot, RViz replay of the recorded run, 4× speed. Green: reference; blue: LiDAR pose used by the controller;
-orange: wheel odometry alone (not used), which drifts away from the real path at each slide; red: LiDAR scan of the
-room.*
+*4× speed ([real-time video with sound](documentation/real_push_lidar_2_video.mp4)), synchronized as above. RViz:
+green: reference; blue: LiDAR pose used by the controller; orange: wheel odometry alone (not used), which drifts away
+from the real path at each slide; red: LiDAR scan, where the legs and the foot appear when they come close.*
 
-**How the pushes are found.** There is no force sensor on the robot. Each push is located in the recorded bag
-(`record:=true`) by a jump of the gap between the LiDAR pose and the wheel odometry: the slide the wheels do not
-measure. For most pushes the LiDAR also sees the hand 20 to 25 cm away, and the IMU measures a rotation that the
-command did not ask for.
+**How the pushes are found.** The video shows each contact. In the recorded bag (`record:=true`), each push is a
+jump of the gap between the LiDAR pose and the wheel odometry: the slide the wheels do not measure. The LiDAR also
+sees the foot 20 to 25 cm away, and the IMU measures a rotation that the command did not ask for.
 
-| Push | Time | Side of the hand | Slide seen by the LiDAR | Error at the push → peak | Back below 2 cm |
+| Push | Time | Side of the foot | Slide seen by the LiDAR | Error at the push → peak | Back below 2 cm |
 |---|---|---|---|---|---|
 | 1 | 3.7–4.1 s | right | 6 cm | 7 → 28 mm | 2.2 s after the push |
 | 2 | 18.6–19.4 s | left | 5–6 cm | 8 → 26 mm | 1.1 s after the push |
-| 3 | 33.2–36.6 s (two contacts) | rear right (second contact) | 5 cm, then 5 cm | 11 → 41 mm | at 36.6 s: the second contact pushes the robot back toward the reference |
+| 3 | 35.9–36.6 s | rear right | 5 cm | 31 → 18 mm: the push brings the robot back toward the reference | at 36.6 s, then 20 to 27 mm until 40 s |
 | 4 | 53.9–54.5 s | front | 5–6 cm | 11 → 55 mm | not yet: 28 mm when push 5 comes, 3 s later |
 | 5 | 57.7–58.1 s | right | 4 cm | 28 → 40 mm | 2.1 s after the push (60.2 s) |
 
-![Real robot, pushes by hand with LiDAR feedback: path and tracking error](documentation/real_push_lidar_2.png)
+![Real robot, pushes with the foot and LiDAR feedback: path and tracking error](documentation/real_push_lidar_2.png)
 
 *Left: real path (LiDAR pose), wheel odometry and reference; circles: start of each push. Right: tracking error;
-grey bands: pushes.*
+grey bands: pushes; hatched: legs near the LiDAR before push 3, without contact.*
 
-- **Each push is seen and corrected.** The error peaks 0.6 to 1.3 s after the hand leaves (pushes 1, 2, 4 and 5):
+- **Each push is seen and corrected.** The error peaks 0.6 to 1.3 s after the foot leaves (pushes 1, 2, 4 and 5):
   the smoothing shows a slide about 0.3 s late, and the robot responds about 0.25 s after a command. The error is
   then back below 2 cm 1.1 to 2.2 s after the push, except after push 4 (largest error, 55 mm), which push 5
   interrupts.
-- **Without a push the error stays at 15 mm on average** (RMSE 16 mm), with peaks of 29 and 34 mm in the turns
-  of the two loops of the figure-eight (16 s and 65 s). Pushes 1 and 2 therefore hardly stand out from the
-  normal tracking; pushes 3 to 5 do.
+- **Legs near the LiDAR are a disturbance too.** Before push 3 (33.2–35.8 s), the video shows the person walking up
+  to the robot without touching it. Yet the LiDAR pose moves about 5 cm away from the odometry and the error seen
+  by the controller rises from 11 to 41 mm: the legs move 50 cm from the LiDAR, and their points pull the scan
+  matching. Over this interval the filmed robot follows the odometry more closely than the LiDAR pose: this "slide"
+  is an error of the localization, which the controller followed. The scan matching has no protection against
+  moving objects; people should stay away from the robot during a LiDAR run.
+- **Away from the pushes the error stays at 15 mm on average** (RMSE 16 mm), with peaks of 29 and 34 mm in the turns
+  of the two loops of the figure-eight (16 s and 65 s). Pushes 1 and 2 therefore hardly stand out from the normal
+  tracking; pushes 4 and 5 do.
 - **The wheel odometry misses the slides.** The odometry drifts up to 16 cm away from the real path (at 27 s,
   slides and its own drift together). It is not used here. With the odometry as feedback, the robot would have stayed
-  off the reference after each slide, as in `fan_odom_1` above. Pushes by hand cannot be repeated exactly, so no
-  odometry run was made for this comparison.
+  off the reference after each slide, as in `fan_odom_1` above. Pushes with the foot cannot be repeated exactly, so
+  no odometry run was made for this comparison.
 
 | Run (2–75 s) | Feedback | RMSE | Mean | Max | Time with an error > 5 cm | Safety stop |
 |---|---|---|---|---|---|---|
