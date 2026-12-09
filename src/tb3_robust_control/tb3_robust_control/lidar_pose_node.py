@@ -20,15 +20,24 @@ Like the odometry in disturbance_node (anchor_odom), the pose of the first scan,
 robot is at rest, is the start of the reference (spawn_x, spawn_y, spawn_yaw). The velocities
 are copied from /odom.
 
-Consistency check: over windows of 2 s, the distance travelled according to the LiDAR must stay
-close to the one of the odometry (a slip only adds a few cm). If, after 0.5 m, the ratio of the
-two leaves [0.8, 1.25] (wrong LiDAR mounting or range scale, failing scan matching), the pose is
-no longer published: with feedback:=lidar the controller then stops the robot (no odometry).
+Consistency check: over windows of 2 s, the distance travelled according to the LiDAR is compared
+with the one of the odometry. A wrong LiDAR range scale or a failing scan matching (slam_toolbox
+shrank the path to 60 %) changes every window from the first metre; a slip of the wheels (wind,
+push) only the windows where it happens (down to 27 % in a blower gust of the real runs). When 3
+windows in a row (6 s) all leave [0.8, 1.25] on the same side, the LiDAR is withdrawn (see below).
+A cumulative ratio, judged after 0.5 m, withdrew it when a strong gust came in the first metres.
 
 Lost localization: after a slide larger than the scan matching follows, the localization searches
 the pose around the odometry (lidar_localization, relocalization, logged as a warning). If no
-scan is matched for `lost_timeout` seconds even so, the pose is no longer published either (error
-in the log): the robot stops instead of following a wrong pose into the furniture.
+scan is matched for `lost_timeout` seconds even so, the LiDAR is withdrawn too.
+
+Withdrawn LiDAR (error in the log): the published pose then follows the wheel odometry from the
+last LiDAR pose (dead reckoning, the world -> odom correction is frozen), until the end of the run.
+With feedback:=lidar the robot keeps tracking like with feedback:=odom: its slides are no longer
+corrected, and after a lost localization the figure-eight is shifted by the slide that was not
+found. Publishing nothing made the controller stop the robot (Safety stop: no odometry); on the
+real robot, a strong blower then ended the run. In the log of the run, the 'true' pose is this
+odometry from then on.
 """
 
 import bisect
@@ -57,9 +66,11 @@ REST_YAW_RATE = 0.02    # [rad/s]
 REST_TIME = 0.3         # [s]     ... for this time
 CHECK_WINDOW = 2.0      # [s]   consistency check between the LiDAR and odometry distances
 CHECK_MIN_MOVE = 0.1    # [m]   windows where the odometry moved less are ignored
-CHECK_AFTER = 0.5       # [m]   odometry distance before the ratio is judged
 CHECK_RATIO = (0.8, 1.25)
+CHECK_WINDOWS = 3       # windows in a row out of CHECK_RATIO (same side): pose withdrawn
 ODOM_HISTORY = 3.0      # [s]   odometry kept to interpolate it at the scan times
+FALLBACK = ('From now on the pose follows the wheel odometry from the last LiDAR pose: the robot '
+            'keeps tracking, but its slides are no longer corrected.')
 
 
 def stamp_seconds(stamp):
@@ -107,7 +118,7 @@ class LidarPoseNode(Node):
         self.twist = (0.0, 0.0)
         self.rest_since = None
         self.window = None          # (start time, odometry xy, LiDAR xy)
-        self.moved = [0.0, 0.0]     # distances travelled over the windows: odometry, LiDAR
+        self.out = []               # last windows out of CHECK_RATIO, same side: (odometry, LiDAR)
         self.inconsistent = False
         self.last_report = None
         # Lost localization: no scan accepted (even by a relocalization) for lost_timeout [s]
@@ -115,6 +126,7 @@ class LidarPoseNode(Node):
         self.last_accepted = None
         self.lost = False
         self.relocalizations_reported = 0
+        self.dead_reckoning = None  # world <- odom correction, frozen when the LiDAR is withdrawn
 
     # ---------------------------------------------------------------- callbacks
     def _now(self):
@@ -168,14 +180,13 @@ class LidarPoseNode(Node):
                 'scan to the next, or accumulated while the scans were masked)')
         if self.scan is None or self.scan.accepted:
             self.last_accepted = now
-        elif not self.lost and now - self.last_accepted > self.lost_timeout:
+        elif now - self.last_accepted > self.lost_timeout and self.dead_reckoning is None:
             self.lost = True
             self.get_logger().error(
                 f'LiDAR localization lost: no scan matched for {now - self.last_accepted:.1f} s, '
                 f'even searching {loc.cfg.relocalize_radius:.1f} m and '
                 f'{math.degrees(loc.cfg.relocalize_angle):.0f} deg around the odometry (robot '
-                'moved too far, or LiDAR masked). The LiDAR pose is no longer published (with '
-                'feedback:=lidar, the robot stops).')
+                f'moved too far, or LiDAR masked). {FALLBACK}')
         if self.last_report is None or now - self.last_report > 10.0:
             self.last_report = now
             loc = self.localization
@@ -210,13 +221,16 @@ class LidarPoseNode(Node):
     def _publish(self):
         """LiDAR pose at the last odometry, in the world frame, and world -> odom."""
         loc = self.localization
-        if loc.pose is None or self.inconsistent or self.lost or not self.odom:
+        if loc.pose is None or not self.odom:
             return
         odom = self.odom[-1][1:]
-        pose = self.fusion.update(self.odom[-1][0], odom, loc.pose_at(odom), self.scan)
-        self.scan = None
-        if not self._consistent(odom[:2], pose[:2]):
-            return
+        if self.dead_reckoning is None:
+            pose = self.fusion.update(self.odom[-1][0], odom, loc.pose_at(odom), self.scan)
+            self.scan = None
+            if self.lost or not self._consistent(odom[:2], pose[:2]):
+                self.dead_reckoning = compose(pose, inverse(odom))     # LiDAR withdrawn
+        if self.dead_reckoning is not None:
+            pose = compose(self.dead_reckoning, odom)
         wx, wy, wyaw = compose(self.spawn, pose)
         stamp = self.get_clock().now().to_msg()
         msg = Odometry()
@@ -227,7 +241,7 @@ class LidarPoseNode(Node):
         msg.pose.pose.orientation.z = math.sin(wyaw / 2.0)
         msg.pose.pose.orientation.w = math.cos(wyaw / 2.0)
         msg.twist.twist.linear.x, msg.twist.twist.angular.z = self.twist
-        cov = getattr(self.fusion, 'covariance', None)
+        cov = getattr(self.fusion, 'covariance', None) if self.dead_reckoning is None else None
         if cov is not None:     # x, y, yaw of the 6 x 6 covariance, in the world frame
             c, s = math.cos(self.spawn[2]), math.sin(self.spawn[2])
             rot = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
@@ -256,21 +270,26 @@ class LidarPoseNode(Node):
         t0, odom0, lidar0 = self.window
         if now - t0 < CHECK_WINDOW:
             return True
-        d_odom = math.dist(odom_xy, odom0)
-        if d_odom >= CHECK_MIN_MOVE:
-            self.moved[0] += d_odom
-            self.moved[1] += math.dist(lidar_xy, lidar0)
         self.window = (now, odom_xy, lidar_xy)
-        if self.moved[0] < CHECK_AFTER:
+        d_odom, d_lidar = math.dist(odom_xy, odom0), math.dist(lidar_xy, lidar0)
+        if d_odom < CHECK_MIN_MOVE:
             return True
-        ratio = self.moved[1] / self.moved[0]
+        ratio = d_lidar / d_odom
         if CHECK_RATIO[0] <= ratio <= CHECK_RATIO[1]:
+            self.out = []
             return True
+        if self.out and (d_lidar < d_odom) != (self.out[-1][1] < self.out[-1][0]):
+            self.out = []               # shorter then longer: not a scale error
+        self.out.append((d_odom, d_lidar))
+        if len(self.out) < CHECK_WINDOWS:
+            return True
+        ratio = sum(d for _, d in self.out) / sum(d for d, _ in self.out)
         self.inconsistent = True
         self.get_logger().error(
-            f'The LiDAR pose moved {100 * ratio:.0f} % of the distance measured by the odometry: '
-            'wrong LiDAR mounting or range scale (check_lidar_scale), or failing scan matching. '
-            'The LiDAR pose is no longer published (with feedback:=lidar, the robot stops).')
+            f'The LiDAR pose moved {100 * ratio:.0f} % of the distance measured by the odometry '
+            f'for {CHECK_WINDOWS * CHECK_WINDOW:.0f} s: wrong LiDAR mounting or range scale '
+            '(check_lidar_scale), failing scan matching, or wheels slipping all that time (robot '
+            f'held by the wind). {FALLBACK}')
         return False
 
 

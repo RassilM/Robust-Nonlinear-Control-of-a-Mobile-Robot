@@ -145,20 +145,51 @@ def test_smoothing_spreads_the_jump_of_a_scan_and_still_sees_a_slide():
     assert PoseSmoother(0.0).update(1.0, (0.0, 0.0, 0.0), (0.0, 0.01, 0.0))[1] == 0.01
 
 
-@pytest.mark.parametrize('scale, published', [(1.0, True), (1.1, True), (0.6, False)])
-def test_lidar_pose_is_withdrawn_when_it_disagrees_with_the_odometry(scale, published):
+def withdrawn_at(ratios):
+    """Time at which the consistency check withdraws the LiDAR pose (None if never): the robot
+    drives at 0.12 m/s along x by the odometry, the LiDAR pose moves ratios[i] times as far during
+    the i-th window of 2 s."""
     pytest.importorskip('rclpy')
     from tb3_robust_control.lidar_pose_node import LidarPoseNode
-    node = SimpleNamespace(window=None, moved=[0.0, 0.0], inconsistent=False, time=0.0,
+    node = SimpleNamespace(window=None, out=[], inconsistent=False, time=0.0,
                            get_logger=lambda: SimpleNamespace(error=lambda text: None))
     node._now = lambda: node.time
-    ok = True
-    for k in range(300):                        # 10 s at 0.12 m/s along x
+    lidar = 0.0
+    for k in range(30 * 2 * len(ratios) + 1):   # odometry at 30 Hz
         node.time = k / 30
-        d = 0.12 * k / 30
-        ok = LidarPoseNode._consistent(node, (d, 0.0), (scale * d, 0.0)) and ok
-    assert ok is published
-    assert node.inconsistent is not published
+        if k:
+            lidar += ratios[(k - 1) // 60] * 0.12 / 30
+        if not LidarPoseNode._consistent(node, (0.12 * k / 30, 0.0), (lidar, 0.0)):
+            assert node.inconsistent
+            return node.time
+    assert not node.inconsistent
+    return None
+
+
+@pytest.mark.parametrize('scale, published',
+                         [(1.0, True), (1.1, True), (0.6, False), (1.4, False)])
+def test_lidar_pose_is_withdrawn_when_it_disagrees_with_the_odometry(scale, published):
+    """A wrong range scale (slam_toolbox: 60 %) shortens every window: withdrawn after 3 (6 s)."""
+    t = withdrawn_at([scale] * 5)
+    assert (t is None) is published
+    if not published:
+        assert t == pytest.approx(6.0)
+
+
+@pytest.mark.parametrize('ratios', [
+    [0.27, 0.66, 1.0, 1.0, 1.0],          # gust of 4 s right at the start (real: 0.27 in a window)
+    [1.0, 0.3, 0.5, 1.0, 0.3, 0.6, 1.0],  # two gusts
+    [0.5, 1.4, 0.5, 1.4, 0.5],            # pushed back and forth: not a scale error
+])
+def test_wheel_slips_do_not_withdraw_the_lidar_pose(ratios):
+    """The wind makes the wheels slip: the odometry counts a distance the robot did not travel.
+    A cumulative ratio judged after 0.5 m stopped the real robot after a gust in its first
+    metre."""
+    assert withdrawn_at(ratios) is None
+
+
+def test_a_slip_of_6_s_cannot_be_told_from_a_scale_error():
+    assert withdrawn_at([1.0, 0.5, 0.6, 0.7, 1.0]) == pytest.approx(8.0)
 
 
 def test_imu_odometry_integrates_the_wheel_speed_along_the_imu_heading():
@@ -197,3 +228,35 @@ def test_the_replay_tells_whether_the_published_lidar_pose_was_smoothed():
     smooth = [(0.001 * k, 0.0, 0.0) for k in range(100)]           # changes at every message
     assert smoothed_fraction(raw) == pytest.approx(0.2, abs=0.02)
     assert smoothed_fraction(smooth) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize('cause', ['inconsistent', 'lost'])
+def test_a_withdrawn_lidar_falls_back_on_the_odometry_without_a_jump(cause):
+    """Publishing nothing once the LiDAR was withdrawn made the controller stop the robot (Safety
+    stop: no odometry); the pose now follows the odometry from the last LiDAR pose."""
+    pytest.importorskip('rclpy')
+    from builtin_interfaces.msg import Time
+    from tb3_robust_control.lidar_pose_node import LidarPoseNode
+    sent = []
+    node = SimpleNamespace(
+        localization=SimpleNamespace(pose=(0.0, 0.0, 0.0),
+                                     pose_at=lambda o: (o[0] - 0.05, o[1] + 0.02, o[2])),
+        fusion=SimpleNamespace(update=lambda t, odom, lidar, scan: lidar),
+        odom=[], dead_reckoning=None, scan=None, lost=False, withdraw=False,
+        spawn=(0.0, 0.0, 0.0), base_frame='base_footprint', twist=(0.1, 0.0), tf=None,
+        pub=SimpleNamespace(publish=sent.append),
+        get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(to_msg=Time)))
+    node._consistent = lambda odom_xy, lidar_xy: not node.withdraw
+    for k in range(20):                         # odometry: 1 cm per step along x
+        node.odom.append((k / 30, 0.01 * k, 0.0, 0.0))
+        if k == 10:
+            node.withdraw = cause == 'inconsistent'
+            node.lost = cause == 'lost'
+        LidarPoseNode._publish(node)
+        if k == 12:     # LiDAR pose no longer followed: odometry moves it, slide (-5 cm) kept
+            node.localization.pose_at = lambda o: (o[0] - 0.3, o[1], o[2])
+    xs = [m.pose.pose.position.x for m in sent]
+    assert len(xs) == 20
+    assert xs[9] == pytest.approx(0.09 - 0.05)
+    assert xs[19] == pytest.approx(0.19 - 0.05)
+    assert sent[19].pose.pose.position.y == pytest.approx(0.02)

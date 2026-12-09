@@ -773,8 +773,12 @@ tiennent leur vitesse et l'odométrie voit tout.
   recale les scans sur ce déplacement : il affiche l'orientation réelle du LiDAR sur le robot (`LiDAR yaw ... deg`).
   Si elle n'est pas nulle, ajouter `lidar_yaw:=<valeur en radians affichée>` à toutes les commandes avec `lidar:=true`
   ou `feedback:=lidar` (ou remettre le LiDAR droit sur son support).
-- **Contrôle de cohérence** : si la pose LiDAR ne parcourt pas la même distance que l'odométrie (rapport hors de
-  0,8-1,25 après 0,5 m), elle est retirée et l'erreur est affichée (§ 9.8). **Ne jamais lancer `feedback:=lidar`
+- **Contrôle de cohérence** : les distances parcourues selon le LiDAR et selon l'odométrie sont comparées sur des
+  fenêtres de 2 s. Si le rapport sort de 0,8-1,25 du même côté sur 3 fenêtres de suite (6 s), la pose LiDAR est
+  retirée et l'erreur est affichée (voir « LiDAR retiré » et § 9.8). Une erreur d'échelle raccourcit toutes les fenêtres. Un patinage des
+  roues (souffleur qui retient le robot) ne raccourcit que celles où il a lieu, jusqu'à 27 % sur `fan_lidar_5`.
+  Avant, le rapport cumulé depuis le départ, jugé dès 0,5 m, arrêtait le robot quand une forte rafale arrivait dans
+  le premier mètre. **Ne jamais lancer `feedback:=lidar`
   tant que l'essai 1 (vérification) n'a pas montré une pose LiDAR proche de l'odométrie.**
 - **Grand glissement (relocalisation)** : le recalage part de la pose prévue par l'odométrie et refuse une
   correction de plus de 25 cm ou 17°. Avant, un glissement plus grand (vent fort), ou accumulé pendant que le
@@ -783,8 +787,13 @@ tiennent leur vitesse et l'odométrie voit tout.
   Maintenant, après 3 scans refusés de suite, la pose est cherchée à 0,6 m et 34° autour de l'odométrie et retenue
   seulement si une pose correspond nettement mieux que toutes les autres : message
   `LiDAR pose relocalized: correction of NN cm and NN deg`. Si aucun scan ne correspond pendant 3 s, la
-  localisation est déclarée perdue (`LiDAR localization lost`), la pose n'est plus publiée et le robot s'arrête
-  (`Safety stop: no odometry`) au lieu de rouler à l'aveugle.
+  localisation est déclarée perdue (`LiDAR localization lost`).
+- **LiDAR retiré** (contrôle de cohérence ou localisation perdue, message d'erreur) : le robot ne s'arrête plus. La
+  pose publiée suit l'odométrie des roues à partir de la dernière pose LiDAR, jusqu'à la fin de l'essai : avec
+  `feedback:=lidar`, le robot continue la trajectoire comme avec `feedback:=odom`, mais ses glissements ne sont
+  plus corrigés. Après une localisation perdue (robot poussé de plus de 0,6 m), le huit est décalé d'autant :
+  garder la main sur Ctrl+C. Avant, plus aucune pose n'était publiée et le contrôleur arrêtait le robot
+  (`Safety stop: no odometry`). Dans le CSV, la pose « vraie » est alors cette odométrie.
 - **Lissage** (`lidar_smoothing`, 0,5 s par défaut) : à chaque scan, le recalage corrige la pose d'un coup
   (4 mm en médiane, jusqu'à 2 cm sur le robot du projet). Avec `feedback:=lidar`, chacun de ces sauts faisait sauter
   la commande de rotation d'environ 0,2 rad/s, cinq fois par seconde : le robot oscillait même sans perturbation
@@ -833,11 +842,11 @@ pas) ; avec `feedback:=lidar`, il revenait à environ 4 mm de la trajectoire en 
 | `ros2 topic list` sur le PC ne montre pas `/odom` | Le driver tourne-t-il sur le robot ? Même `ROS_DOMAIN_ID` des deux côtés ? Même réseau ? Vérifier aussi `echo $ROS_AUTOMATIC_DISCOVERY_RANGE` (doit être vide ou `SUBNET` des deux côtés, pas `LOCALHOST`). Certains réseaux Wi-Fi (école, entreprise, invités) bloquent la découverte ROS : utiliser un routeur ou un partage de connexion dédié |
 | `Nobody receives the commands on /cmd_vel_watchdog` ou `Nobody receives /cmd_vel_watchdog` | Lancer le chien de garde sur le robot (§ 9.3) |
 | Le robot ne bouge pas, sans erreur | Sur le robot, `ros2 topic echo /cmd_vel` doit afficher des commandes pendant l'essai ; sinon vérifier le chien de garde et le `ROS_DOMAIN_ID` |
-| `The LiDAR pose moved NN % of the distance measured by the odometry` (`lidar:=true`) | La pose LiDAR n'avance pas comme l'odométrie : elle n'est plus publiée (avec `feedback:=lidar`, le robot s'arrête). Sur le robot du projet, elle avançait de 60 % seulement. Trouver lequel des deux se trompe avec `ros2 run tb3_robust_control check_lidar_scale` : le robot avance tout droit de 50 cm (selon les roues), l'outil mesure de combien les obstacles se sont rapprochés selon le LiDAR, puis demande la distance réellement parcourue, mesurée au mètre ruban entre deux marques au sol (scotch au sol contre l'arrière du robot avant le mouvement, puis distance scotch-arrière du robot après). Vérifier aussi `LDS_MODEL` sur le robot (`LDS-01` ou `LDS-02`, selon l'étiquette du capteur) |
+| `The LiDAR pose moved NN % of the distance measured by the odometry for 6 s` (`lidar:=true`) | La pose LiDAR n'a pas avancé comme l'odométrie pendant 6 s : le LiDAR est retiré, la pose suit l'odométrie des roues et le robot continue (§ 9.7, « LiDAR retiré »). Si le souffleur retenait le robot pendant ces 6 s, ce sont les roues qui ont patiné : faire des rafales plus courtes. Ancienne version (message sans `for 6 s`, puis `Safety stop: no odometry`) : une seule forte rafale dans le premier mètre suffisait et le robot s'arrêtait ; mettre le projet à jour (`git pull`, puis recompiler). Sans perturbation, c'est une erreur d'échelle (avec slam_toolbox, la pose avançait de 60 % seulement). Trouver lequel des deux se trompe avec `ros2 run tb3_robust_control check_lidar_scale` : le robot avance tout droit de 50 cm (selon les roues), l'outil mesure de combien les obstacles se sont rapprochés selon le LiDAR, puis demande la distance réellement parcourue, mesurée au mètre ruban entre deux marques au sol (scotch au sol contre l'arrière du robot avant le mouvement, puis distance scotch-arrière du robot après). Vérifier aussi `LDS_MODEL` sur le robot (`LDS-01` ou `LDS-02`, selon l'étiquette du capteur) |
 | Le robot oscille ou zigzague avec `feedback:=lidar`, même sans perturbation | La pose LiDAR saute à chaque scan (5 fois par seconde) et le contrôleur réagit à chaque saut. Vérifier au lancement la ligne `LiDAR localization: smoothing 0.5 s, ...` (sinon mettre le projet à jour sur ce PC). Vérifier aussi qu'il y a assez de points LiDAR (environ 250 par scan ; `lidar_replay` sur un essai `record:=true`). S'il oscille encore, essayer `lidar_smoothing:=0.8`, et rester à l'écart du robot pendant l'essai |
-| Avec `feedback:=lidar`, après une forte perturbation, le robot ne bouge plus jusqu'à la fin, sans message | Ancienne version : un glissement de plus de 25 cm ou 17° faisait perdre le recalage LiDAR pour le reste de l'essai, et le contrôleur suivait une pose décalée (robot bloqué contre un meuble ou un mur). Mettre le projet à jour (`git pull`) : la pose est maintenant relocalisée, ou l'essai s'arrête avec un message |
+| Avec `feedback:=lidar`, après une forte perturbation, le robot ne bouge plus jusqu'à la fin, sans message | Ancienne version : un glissement de plus de 25 cm ou 17° faisait perdre le recalage LiDAR pour le reste de l'essai, et le contrôleur suivait une pose décalée (robot bloqué contre un meuble ou un mur). Mettre le projet à jour (`git pull`) : la pose est maintenant relocalisée ; sinon le LiDAR est retiré avec un message et le robot continue sur l'odométrie des roues |
 | `LiDAR pose relocalized: correction of NN cm and NN deg` | Le robot a glissé plus loin que le recalage ne suit d'un scan à l'autre (ou pendant que le LiDAR était masqué) : la pose a été retrouvée autour de l'odométrie. Rien à faire ; si cela arrive sans perturbation, vérifier qu'il y a assez de points LiDAR (`lidar_replay`) |
-| `LiDAR localization lost: no scan matched for 3.0 s` | Le robot a été déplacé de plus de 0,6 m ou 34° (vent très fort, robot soulevé) ou le LiDAR est resté masqué : la pose n'est plus publiée et, avec `feedback:=lidar`, le robot s'arrête (`Safety stop: no odometry`). Remettre le robot sur sa marque et relancer l'essai |
-| `Safety stop: no odometry` | Wi-Fi trop faible ou coupé : rapprocher le robot du routeur. Avec `feedback:=lidar`, regarder aussi juste au-dessus si la pose LiDAR a été retirée (`LiDAR localization lost` ou `The LiDAR pose moved NN %`) |
+| `LiDAR localization lost: no scan matched for 3.0 s` | Le robot a été déplacé de plus de 0,6 m ou 34° (vent très fort, robot soulevé) ou le LiDAR est resté masqué : le LiDAR est retiré, la pose suit l'odométrie des roues et le robot continue, mais sur un huit décalé du glissement non retrouvé (Ctrl+C s'il approche d'un obstacle). Remettre ensuite le robot sur sa marque pour l'essai suivant |
+| `Safety stop: no odometry` | Wi-Fi trop faible ou coupé : rapprocher le robot du routeur. Ancienne version avec `feedback:=lidar` : si `LiDAR localization lost` ou `The LiDAR pose moved NN %` est affiché juste au-dessus, c'est le retrait du LiDAR qui arrêtait le robot ; mettre le projet à jour (`git pull`, puis recompiler) |
 | `Safety stop: tracking error` ou `outside the robot area` | Le robot s'est trop écarté : vérifier l'espace libre, l'identification (§ 9.4) et les gains |
 | Le robot manque ou saute dans RViz | Les horloges du PC et du robot diffèrent : comparer `date` sur les deux et les synchroniser (`sudo apt install chrony` des deux côtés) |

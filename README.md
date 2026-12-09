@@ -414,8 +414,7 @@ safety stops did not trigger: they use the same wrong pose.
    of it (0.62 to 0.75 at worst for the accepted scans of the recorded laps). A slide of 30 cm along the motion made
    the ICP converge halfway, inside the gate; stored in the map, this wrong pose kept the localization 15 cm off.
 3. **Lost localization**: if no scan is matched for 3 s even so (`lost_timeout`), an error is logged
-   (`LiDAR localization lost: ...`) and the LiDAR pose is no longer published. On the real robot, the controller
-   then stops with `Safety stop: no odometry`, instead of following a wrong pose into the furniture.
+   (`LiDAR localization lost: ...`) and the LiDAR is withdrawn (below).
 
 **Results.** On the recorded laps (`fan_lidar_3/4/5`, `fan_odom_1`, `push_lidar_2`) no scan is rejected during the
 lap: the LiDAR pose is unchanged to the millimetre. To test large slides on real scans, the odometry of the recorded
@@ -430,6 +429,34 @@ Later in the lap the gap can grow to a few centimetres again, as after a 5 cm ju
 corrected: the local map depends on its history. One search takes up to 0.2 s, within the 0.2 s between two
 scans. A slide beyond 0.6 m (the 40 N gust in Gazebo) is not found: the localization is reported lost and the robot
 stops.
+
+**Wheel slip and the consistency check.** The first real test of this version (blower, `feedback:=lidar`) still
+stopped the robot, 8 s after the start, this time with a message:
+`The LiDAR pose moved 74 % of the distance measured by the odometry`. Every scan had been matched. The pose had
+been withdrawn by the check that compares the distances travelled according to the LiDAR and to the odometry,
+written against a scale error (slam_toolbox shrank the path to 60 %). It judged the ratio of the distances
+accumulated since the start, from 0.5 m on. When the blower holds the robot back, the wheels slip: the odometry
+counts a distance the robot did not travel, and over a 2 s window the LiDAR pose moves down to 27 % of it
+(`fan_lidar_5`). In the first metre of the run, one such gust was enough. Unlike a slip, a scale error shortens every
+window. The pose is now withdrawn only when 3 windows of 2 s in a row (6 s) are all out of [0.8, 1.25], on the same
+side. Per-window ratios of the 5 recorded laps:
+
+| | Cumulative ratio from 0.5 m (before) | 3 windows in a row (now) |
+|---|---|---|
+| Recorded laps, as they are | never withdrawn | never withdrawn |
+| Same laps, their 2 worst windows moved to the start | withdrawn on 2 of 5 | never withdrawn |
+| Same laps, LiDAR ranges scaled by 0.6 or 0.7 | withdrawn after 6 s of motion | withdrawn after 6 s of motion |
+
+A slip lasting 6 s or more (robot held back by the wind all that time) still cannot be told from a scale error: the
+LiDAR is withdrawn, and the message names this cause.
+
+**Withdrawn LiDAR: the robot keeps tracking.** A withdrawn LiDAR pose used to be no longer published, and the
+controller stopped the robot (`Safety stop: no odometry`): one strong gust ended the run. The published pose now
+follows the wheel odometry from the last LiDAR pose (the world → odom correction is frozen) until the end of the
+run. With `feedback:=lidar` the robot keeps tracking as with `feedback:=odom`: its slides are no longer corrected,
+and after a lost localization (slide beyond 0.6 m) the figure-eight is shifted by that slide. The safety stops on
+the tracking error and the robot area stay active, and `Safety stop: no odometry` now only means that the wheel
+odometry no longer arrives (Wi-Fi). From the withdrawal on, the "true" pose of the CSV is this odometry.
 
 ### Adaptive smoothing and Kalman filter (`lidar_fusion`)
 
