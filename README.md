@@ -19,12 +19,57 @@ evaluates it under quantified disturbances, and compares it with baseline contro
    additive disturbances, wheel slip and measurement noise.
 4. **Validate on the real TurtleBot3** with the same scenarios and metrics (IAE, ISE, RMSE, control effort).
 
+## Robot Model
+
+The TurtleBot3 Burger is a differential-drive robot. Its Dynamixel motors are driven in **velocity mode** by the
+OpenCR board (the Burger motors have no torque mode), so the robot receives velocity commands $`(v, \omega)`$ and
+the controllers use its **kinematic** model; they use no mass or inertia model.
+
+**Kinematics (unicycle).** Pose $`(x, y, \theta)`$, wheel speeds $`\omega_R, \omega_L`$, wheel radius $`r`$ = 33 mm,
+track $`L`$ = 160 mm:
+
+```math
+\dot{x} = v\cos\theta, \qquad \dot{y} = v\sin\theta, \qquad \dot{\theta} = \omega, \qquad
+v = \frac{r}{2}\,(\omega_R + \omega_L), \qquad \omega = \frac{r}{L}\,(\omega_R - \omega_L)
+```
+
+The wheel speed limit $`|\omega_{R,L}| \le \bar{\omega}_w`$ (61 rpm, OpenCR firmware) gives the diamond
+$`|v| + \frac{L}{2}|\omega| \le r\,\bar{\omega}_w`$ = 0.211 m/s, in which all commands are saturated.
+
+**From the kinematics to the flat model.** The position $`\Gamma = (x, y)`$ is a flat output: the reference trajectory
+alone gives $`\theta = \operatorname{atan2}(\dot{y}, \dot{x})`$, $`v = \|\dot{\Gamma}\|`$ and
+$`\omega = (\dot{x}\ddot{y} - \dot{y}\ddot{x}) / \|\dot{\Gamma}\|^2`$. The input $`\omega`$ does not appear in
+$`\dot{\Gamma} = v\,[\cos\theta,\ \sin\theta]^\top`$; it appears in the second derivative, once $`v`$ is made a state
+with the new input $`\dot{v}`$ (**dynamic extension**):
+
+```math
+\ddot{\Gamma} = \dot{v}\begin{bmatrix} \cos\theta \\ \sin\theta \end{bmatrix}
++ v\,\omega\begin{bmatrix} -\sin\theta \\ \cos\theta \end{bmatrix}
+= \underbrace{\begin{bmatrix} \cos\theta & -v\sin\theta \\ \sin\theta & v\cos\theta \end{bmatrix}}_{N(\theta,\,v)}
+\begin{bmatrix} \dot{v} \\ \omega \end{bmatrix}, \qquad \det N = v
+```
+
+$`N`$ can only be inverted when the robot moves: at $`v = 0`$, $`\omega`$ has no effect on $`\ddot{\Gamma}`$ (handled
+with a damped inverse, see [Controller Used](#controller-used-inh_smc_tuned)). Wheel slip, wind, pushes and model or
+actuator errors are gathered in an additive disturbance $`\varpi`$ on $`\ddot{\Gamma}`$ (next section).
+
+**Actuation (identified, not used by the control law).** On the real robot a command acts about $`d_a`$ = 0.21 s
+after it is sent, then the velocity follows it like a first-order lag ($`T`$ = 0.09 s), measured with
+`identify_robot` ([Real Robot](#real-robot)). This model is used by the optional delay predictor and by the offline
+check of the controllers, not by the control law. In Gazebo, the yaw rate of the Burger can only change at about
+1.2 rad/s² because the wheels slip (`offline_sim.GAZEBO_ACTUATION`).
+
+The torque-input (Lagrange) model and the velocity-input dynamic model of Martins et al. (2008) are given for
+reference in [documentation/02_modelisation_turtlebot3.md](documentation/02_modelisation_turtlebot3.md) (French);
+the controllers do not use them.
+
 ## Base Method: Rehman et al. (2025)
 
 > I. U. Rehman, M. Labbadi, A. Abadi, L. L. Y. Voon, *Finite-Time Control Based on Differential Flatness for Wheeled
 > Mobile Robots with Experimental Validation*, [arXiv:2512.20229](https://arxiv.org/abs/2512.20229), 2025.
 
-**1. Flat model.** With flat outputs $`\Gamma = (x, y)`$, the disturbed unicycle model reads
+**1. Flat model** ([Robot Model](#robot-model)). With flat outputs $`\Gamma = (x, y)`$ and the disturbance
+$`\varpi`$, the unicycle with dynamic extension reads
 
 ```math
 \ddot{\Gamma} =
