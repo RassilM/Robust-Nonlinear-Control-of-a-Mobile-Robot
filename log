@@ -1,0 +1,57 @@
+polytech@CO-ROBOT07:~/Robust-Nonlinear-Control-of-a-Mobile-Robot$ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback:=lidar record:=true   run_name:=fan_lidar_wind_reloc
+[INFO] [launch]: All log files can be found below /home/polytech/.ros/log/2026-12-09-11-24-41-262340-CO-ROBOT07-4715
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [launch.user]: [tb3_robust_control] REAL ROBOT: controller=inh_smc_tuned trajectory=figure8 scenario=nominal duration=75.0 s feedback=lidar lidar=True lidar_fusion=smoother predictor=false. The reference starts at the current pose of the robot and stays within 0.87 m of it. Ctrl+C stops the robot.
+[INFO] [launch.user]: [tb3_robust_control] recording /home/polytech/rnc_results/fan_lidar_wind_reloc_20261209_112441_bag
+[INFO] [disturbance_node-1]: process started with pid [4716]
+[INFO] [controller_node-2]: process started with pid [4718]
+[INFO] [lidar_pose_node-3]: process started with pid [4720]
+[INFO] [ros2-4]: process started with pid [4722]
+[INFO] [rviz2-5]: process started with pid [4724]
+[ros2-4] stdin is not a terminal device. Keyboard handling disabled.[INFO] [1796811881.759220884] [rosbag2_recorder]: Press SPACE for pausing/resuming
+[ros2-4] [INFO] [1796811881.761215710] [rosbag2_storage]: Opened database '/home/polytech/rnc_results/fan_lidar_wind_reloc_20261209_112441_bag/fan_lidar_wind_reloc_20261209_112441_bag_0.db3' for READ_WRITE.
+[ros2-4] [INFO] [1796811881.762499369] [rosbag2_recorder]: Listening for topics...
+[ros2-4] [INFO] [1796811881.762508309] [rosbag2_recorder]: Event publisher thread: Starting
+[ros2-4] [INFO] [1796811881.762616095] [rosbag2_recorder]: Recording...
+[lidar_pose_node-3] [INFO] [1796811881.846843271] [lidar_pose]: LiDAR localization: smoothing 0.5 s, 10 keyframes, odometry taken at mid-scan
+[controller_node-2] [INFO] [1796811881.851122754] [tracking_controller]: controller=inh_smc_tuned gains={'k1': 3.0, 'k2': 0.2, 'phi': 0.95, 'mu': 3.0, 'beta': 1.28, 'upsilon1': 1.0, 'upsilon2': 0.02, 'boundary_layer': 0.02, 'v_damping': 0.03, 'nu_max': 0.03, 'integral_zone': 0.03, 'use_measured_velocity': False} trajectory=figure8 (period 75.0 s) duration=75 s saturation=diamond -> logging to /home/polytech/rnc_results/fan_lidar_wind_reloc.csv
+[ros2-4] [INFO] [1796811881.866439324] [rosbag2_recorder]: Subscribed to topic '/cmd_vel_watchdog'
+[ros2-4] [INFO] [1796811881.868529762] [rosbag2_recorder]: Subscribed to topic '/scan'
+[ros2-4] [INFO] [1796811881.869152681] [rosbag2_recorder]: Subscribed to topic '/imu'
+[ros2-4] [INFO] [1796811881.870850085] [rosbag2_recorder]: Subscribed to topic '/odom'
+[ros2-4] [INFO] [1796811881.871393787] [rosbag2_recorder]: Subscribed to topic '/joint_states'
+[ros2-4] [INFO] [1796811881.874268327] [rosbag2_recorder]: Subscribed to topic '/tf'
+[ros2-4] [INFO] [1796811881.874989203] [rosbag2_recorder]: Subscribed to topic '/tf_static'
+[ros2-4] [INFO] [1796811881.875011115] [rosbag2_recorder]: All requested topics are subscribed. Stopping discovery...
+[disturbance_node-1] [INFO] [1796811881.878746200] [disturbance_injector]: Feedback: lidar. Active disturbances: none (nominal)
+[rviz2-5] [INFO] [1796811882.099370485] [rviz2]: Stereo is NOT SUPPORTED
+[rviz2-5] [INFO] [1796811882.099443232] [rviz2]: OpenGl version: 4.6 (GLSL 4.6)
+[rviz2-5] [INFO] [1796811882.201420293] [rviz2]: Stereo is NOT SUPPORTED
+[lidar_pose_node-3] [INFO] [1796811883.204844773] [lidar_pose]: LiDAR pose anchored on the start of the reference (0.0, 0.0, 0.983) (LiDAR at (-0.032, 0.0, 0.0) on the robot)
+[lidar_pose_node-3] [INFO] [1796811883.325287637] [lidar_pose]: scan matching: 0 accepted, 0 rejected, 1 keyframes
+[rviz2-5] [ERROR] [1796811883.441329923] [rviz2]: Lookup would require extrapolation into the future.  Requested time 1796811883.600904 but the latest data is at time 1796811883.431233, when looking up transform from frame [base_scan] to frame [world]
+[controller_node-2] [INFO] [1796811887.344549431] [tracking_controller]: Tracking started.
+[lidar_pose_node-3] [INFO] [1796811893.460016235] [lidar_pose]: scan matching: 51 accepted, 0 rejected, 4 keyframes
+[lidar_pose_node-3] [ERROR] [1796811895.387310004] [lidar_pose]: The LiDAR pose moved 74 % of the distance measured by the odometry: wrong LiDAR mounting or range scale (check_lidar_scale), or failing scan matching. The LiDAR pose is no longer published (with feedback:=lidar, the robot stops).
+[controller_node-2] [ERROR] [1796811895.865837407] [tracking_controller]: Safety stop: no odometry for 0.5 s (safety.odom_timeout = 0.5 s). The robot is stopped.
+[controller_node-2] [INFO] [1796811895.880242144] [tracking_controller]: Run stopped by safety (no odometry for 0.5 s (safety.odom_timeout = 0.5 s); partial run saved). IAE_x=0.3509  IAE_y=0.3592  ISE_x=0.0394  ISE_y=0.0301  RMSE=0.0911  max_error=0.1957  P_avg=0.0443
+[controller_node-2] [INFO] [1796811895.881292711] [tracking_controller]: Saved /home/polytech/rnc_results/fan_lidar_wind_reloc.csv / .json (plot: ros2 run tb3_robust_control plot_results /home/polytech/rnc_results/fan_lidar_wind_reloc.csv)
+[lidar_pose_node-3] [INFO] [1796811903.478408008] [lidar_pose]: scan matching: 101 accepted, 0 rejected, 6 keyframes
+[lidar_pose_node-3] [INFO] [1796811913.513668534] [lidar_pose]: scan matching: 151 accepted, 0 rejected, 6 keyframes
+[lidar_pose_node-3] [INFO] [1796811923.548252157] [lidar_pose]: scan matching: 201 accepted, 0 rejected, 6 keyframes
+[lidar_pose_node-3] [INFO] [1796811933.580089584] [lidar_pose]: scan matching: 251 accepted, 0 rejected, 6 keyframes
+^C[WARNING] [launch]: user interrupted with ctrl-c (SIGINT)
+[rviz2-5] [INFO] [1796811934.064363093] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[ros2-4] [INFO] [1796811934.065360478] [rosbag2_cpp]: Writing remaining messages from cache to the bag. It may take a while
+[ros2-4] [INFO] [1796811934.068576231] [rosbag2_recorder]: Event publisher thread: Exiting
+[ros2-4] [INFO] [1796811934.068633673] [rosbag2_recorder]: Recording stopped
+[INFO] [ros2-4]: process has finished cleanly [pid 4722]
+[INFO] [controller_node-2]: process has finished cleanly [pid 4718]
+[INFO] [disturbance_node-1]: process has finished cleanly [pid 4716]
+[INFO] [lidar_pose_node-3]: process has finished cleanly [pid 4720]
+[ERROR] [rviz2-5]: process[rviz2-5] failed to terminate '5' seconds after receiving 'SIGINT', escalating to 'SIGTERM'
+[INFO] [rviz2-5]: sending signal 'SIGTERM' to process[rviz2-5]
+[rviz2-5] [INFO] [1796811939.076885623] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[ERROR] [rviz2-5]: process[rviz2-5] failed to terminate '10.0' seconds after receiving 'SIGTERM', escalating to 'SIGKILL'
+[INFO] [rviz2-5]: sending signal 'SIGKILL' to process[rviz2-5]
+[ERROR] [rviz2-5]: process has died [pid 4724, exit code -9, cmd '/opt/ros/humble/lib/rviz2/rviz2 -d /home/polytech/Robust-Nonlinear-Control-of-a-Mobile-Robot/install/tb3_robust_control/share/tb3_robust_control/rviz/tracking.rviz --ros-args'].
