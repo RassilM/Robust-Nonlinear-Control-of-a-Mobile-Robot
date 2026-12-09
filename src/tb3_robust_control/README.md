@@ -222,57 +222,61 @@ Computed on the **true** pose (Gazebo) over the whole run, as in Table 1 of the 
 
 ## Controllers
 
-- **`inh_smc`**: finite-time flatness-based SMC of Rehman et al. (2025), with the integral terminal surface
-  $`s = \kappa_1 e + \kappa_2 \int |e|^{\Phi} \text{sign}(e)\,dt`$ and the hyperplane
-  $`\sigma = s + \mu |\dot{s}|^{\beta} \text{sign}(\dot{s})`$. The printed control law (Eqs. 20–21) is inconsistent with
-  the paper's proof, so it is **re-derived** to give exactly the closed loop used in Theorem 1:
+**`inh_smc`**: finite-time flatness-based SMC of Rehman et al. (2025), with the integral terminal surface
+$`s = \kappa_1 e + \kappa_2 \int |e|^{\Phi} \text{sign}(e)\,dt`$ and the hyperplane
+$`\sigma = s + \mu |\dot{s}|^{\beta} \text{sign}(\dot{s})`$. The printed control law (Eqs. 20–21) is inconsistent with
+the paper's proof, so it is **re-derived** to give exactly the closed loop used in Theorem 1:
 
-  ```math
-  \nu_i = \ddot{\Gamma}_{i,d} - \frac{1}{\kappa_{i1}} \left( \kappa_{i2} \Phi_i |e_i|^{\Phi_i - 1} \dot{e}_i
-  + \frac{1}{\mu_i \beta_i} |\dot{s}_i|^{2-\beta_i} \text{sign}(\dot{s}_i)
-  + \Upsilon_{i1} \sigma_i + \Upsilon_{i2} \, \text{sign}(\sigma_i) \right)
-  ```
+```math
+\nu_i = \ddot{\Gamma}_{i,d} - \frac{1}{\kappa_{i1}} \left( \kappa_{i2} \Phi_i |e_i|^{\Phi_i - 1} \dot{e}_i
++ \frac{1}{\mu_i \beta_i} |\dot{s}_i|^{2-\beta_i} \text{sign}(\dot{s}_i)
++ \Upsilon_{i1} \sigma_i + \Upsilon_{i2} \, \text{sign}(\sigma_i) \right)
+```
 
-  then $`[\dot{v}, \omega]^\top = N^{-1}(\theta, v)\,\nu`$ and $`v = \int \dot{v}\,dt`$. Default gains = paper gains.
-  With `sign()` at 30 Hz, ω chatters by about ±0.1 rad/s; `boundary_layer: 0.005` in `config/controllers.yaml`
-  divides the total variation of ω by ~3 with almost no loss of accuracy.
-- **`inh_smc_tuned`**: the same control law tuned for a fast return to the reference after a disturbance.
-  With the paper gains the reaching phase is slow ($`\Upsilon_1 = 0.04`$): after a strong gust the robot does not
-  come back within tens of seconds. Here $`\kappa_1 = 3`$, $`\kappa_2 = 0.2`$, $`\Upsilon_1 = 1`$, $`\mu = 3`$, with:
-  - a **bounded correction** $`\|\nu - \ddot{\Gamma}_d\| \le \nu_{max} = 0.03`$ m/s², the integral of $`s`$ being
-    frozen while the bound is active (anti-windup);
-  - an **integral zone**: the integral of $`s`$ only acts when the position error is below 3 cm, so that it
-    compensates steady errors (constant wind) without winding up during a large deviation;
-  - $`\mu = 3`$ (1.14 in the paper): more weight on $`\dot{s}`$ in $`\sigma`$, i.e. more damping, so the robot does
-    not overshoot the reference when it comes back;
-  - a boundary layer ($`\phi = 0.02`$) and a damped inverse of $`N`$ near $`v = 0`$,
-    $`\omega = \ell\, v / (v^2 + \varepsilon^2)`$ with $`\varepsilon = 0.03`$ m/s.
+then $`[\dot{v}, \omega]^\top = N^{-1}(\theta, v)\,\nu`$ and $`v = \int \dot{v}\,dt`$. Default gains = paper gains.
+With `sign()` at 30 Hz, ω chatters by about ±0.1 rad/s; `boundary_layer: 0.005` in `config/controllers.yaml`
+divides the total variation of ω by ~3 with almost no loss of accuracy.
 
-  **Why the bound matters.** In Gazebo the yaw rate of the Burger can only change at about 1.2 rad/s²
-  (about 0.36 rad/s² with `wheel_friction:=0.3`) because the wheels slip, and while the yaw rate lags behind its
-  command the robot also moves along its axis. An earlier tuning without bound ($`\kappa_1 = \kappa_2 = 1`$,
-  $`\Upsilon_1 = 2`$) looked fine on an ideal unicycle but made the robot spin in place in Gazebo as soon as a
-  disturbance appeared. `offline_sim.GAZEBO_ACTUATION` reproduces this response (identified with open-loop steps
-  in Gazebo), and the tests check the tuned law with it.
+**`inh_smc_tuned`**: the same control law tuned for a fast return to the reference after a disturbance.
+With the paper gains the reaching phase is slow ($`\Upsilon_1 = 0.04`$): after a strong gust the robot does not
+come back within tens of seconds. Here $`\kappa_1 = 3`$, $`\kappa_2 = 0.2`$, $`\Upsilon_1 = 1`$, $`\mu = 3`$, with:
 
-  Gazebo results (figure-eight, 100 s, ground-truth feedback):
+- a **bounded correction** $`\|\nu - \ddot{\Gamma}_d\| \le \nu_{max} = 0.03`$ m/s², the integral of $`s`$ being
+  frozen while the bound is active (anti-windup);
+- an **integral zone**: the integral of $`s`$ only acts when the position error is below 3 cm, so that it
+  compensates steady errors (constant wind) without winding up during a large deviation;
+- $`\mu = 3`$ (1.14 in the paper): more weight on $`\dot{s}`$ in $`\sigma`$, i.e. more damping, so the robot does
+  not overshoot the reference when it comes back;
+- a boundary layer ($`\phi = 0.02`$) and a damped inverse of $`N`$ near $`v = 0`$,
+  $`\omega = \ell\, v / (v^2 + \varepsilon^2)`$ with $`\varepsilon = 0.03`$ m/s.
 
-  | Scenario | `inh_smc` (paper gains) | `inh_smc_tuned` |
-  |---|---|---|
-  | `wind_gust` (20 N, 2 s) | max 485 mm, not back 28 s later | max 393 mm, back below 1 cm in 7.3 s |
-  | `push_lateral` (15 N, 1 s) | max 19 mm, back below 1 cm in 2.6 s | max 34 mm, back below 1 cm in 1.9 s |
-  | `actuator_disturbance` | RMSE 18.9 mm | RMSE 12.9 mm |
-  | `wind_constant` 3 N, `wheel_friction:=0.3` | RMSE 30 mm, max 102 mm | RMSE 2.3 mm, max 12 mm |
-  | `wind_constant` 5 N, `wheel_friction:=0.3` | RMSE 36 mm, max 132 mm, 10 mm at the end | RMSE 24 mm, max 95 mm, 1 mm at the end |
-  | `wind_turbulent`, `wheel_friction:=0.3` | RMSE 49 mm, max 193 mm | RMSE 2.2 mm, max 13 mm |
-  | `nominal`, `sensor_noise` | RMSE 1.3 mm, 2.0 mm | RMSE 1.8 mm, 2.6 mm |
+**Why the bound matters.** In Gazebo the yaw rate of the Burger can only change at about 1.2 rad/s²
+(about 0.36 rad/s² with `wheel_friction:=0.3`) because the wheels slip, and while the yaw rate lags behind its
+command the robot also moves along its axis. An earlier tuning without bound ($`\kappa_1 = \kappa_2 = 1`$,
+$`\Upsilon_1 = 2`$) looked fine on an ideal unicycle but made the robot spin in place in Gazebo as soon as a
+disturbance appeared. `offline_sim.GAZEBO_ACTUATION` reproduces this response (identified with open-loop steps
+in Gazebo), and the tests check the tuned law with it.
 
-  Only the first push of `push_lateral` makes the robot slide (the wheels hold during the next ones). The length
-  of that slide depends on the exact state of the robot when the friction breaks: 17 to 40 mm across five
-  variants of the tuned law, without trend; the return time grows with it.
-- **`fbsmc`**: classical SMC on the flat outputs, $`s = \dot{e} + \lambda e`$,
-  $`\nu = \ddot{\Gamma}_d - \lambda \dot{e} - k_1 s - k_2 \text{sign}(s)`$ (the paper does not give its gains).
-- **`kanayama`**: Lyapunov-based kinematic law (Kanayama et al., 1990), baseline.
+Gazebo results (figure-eight, 100 s, ground-truth feedback):
+
+| Scenario | `inh_smc` (paper gains) | `inh_smc_tuned` |
+|---|---|---|
+| `wind_gust` (20 N, 2 s) | max 485 mm, not back 28 s later | max 393 mm, back below 1 cm in 7.3 s |
+| `push_lateral` (15 N, 1 s) | max 19 mm, back below 1 cm in 2.6 s | max 34 mm, back below 1 cm in 1.9 s |
+| `actuator_disturbance` | RMSE 18.9 mm | RMSE 12.9 mm |
+| `wind_constant` 3 N, `wheel_friction:=0.3` | RMSE 30 mm, max 102 mm | RMSE 2.3 mm, max 12 mm |
+| `wind_constant` 5 N, `wheel_friction:=0.3` | RMSE 36 mm, max 132 mm, 10 mm at the end | RMSE 24 mm, max 95 mm, 1 mm at the end |
+| `wind_turbulent`, `wheel_friction:=0.3` | RMSE 49 mm, max 193 mm | RMSE 2.2 mm, max 13 mm |
+| `nominal`, `sensor_noise` | RMSE 1.3 mm, 2.0 mm | RMSE 1.8 mm, 2.6 mm |
+
+Only the first push of `push_lateral` makes the robot slide (the wheels hold during the next ones). The length
+of that slide depends on the exact state of the robot when the friction breaks: 17 to 40 mm across five
+variants of the tuned law, without trend; the return time grows with it.
+
+**`fbsmc`**: classical SMC on the flat outputs, $`s = \dot{e} + \lambda e`$,
+$`\nu = \ddot{\Gamma}_d - \lambda \dot{e} - k_1 s - k_2 \text{sign}(s)`$ (the paper does not give its gains).
+
+**`kanayama`**: Lyapunov-based kinematic law (Kanayama et al., 1990), baseline.
 
 All commands are saturated in the wheel-speed diamond $`|v| + \frac{L}{2}|\omega| \le 0.211`$ m/s (Burger firmware,
 61 rpm), which keeps the path curvature; the flatness controllers use the saturated v (anti-windup).

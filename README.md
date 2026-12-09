@@ -361,29 +361,33 @@ Two other fusions of the odometry and the LiDAR pose can replace the fixed smoot
   $`\tau = \tau_0\,\sigma/\sigma_{ref}`$ with $`\sigma = r/\sqrt{n}`$, between 0.25 and 1.5 s. The reference
   $`\sigma_{ref}`$ = 0.70 mm is the median of `fan_lidar_4`, the real run made with $`\tau_0`$ = 0.5 s. With fewer
   or worse matched points, the filter is slower.
-- **`ekf`**: extended Kalman filter on the pose $`X = (x, y, \theta)`$ with its covariance $`P`$.
-  - **Prediction** at each odometry message, with the increment $`u_k = o_{k-1}^{-1} \oplus o_k`$ (wheel distance
-    along the IMU heading):
+- **`ekf`**: extended Kalman filter on the pose $`X = (x, y, \theta)`$ with its covariance $`P`$, in two steps
+  described below.
 
-    ```math
-    \hat{X}^{-}_k = \hat{X}_{k-1} \oplus u_k, \qquad P^{-}_k = F_k P_{k-1} F_k^\top + G_k Q_k G_k^\top
-    ```
+**EKF prediction** at each odometry message, with the increment $`u_k = o_{k-1}^{-1} \oplus o_k`$ (wheel distance
+along the IMU heading):
 
-    The noise $`Q_k`$ grows with the distance travelled (5 % along and across the motion), with the rotation (2 %)
-    and with time (slides that the wheels do not see: 3 mm/√s).
-  - **Correction** at each accepted scan, with the LiDAR pose $`Z_k`$:
+```math
+\hat{X}^{-}_k = \hat{X}_{k-1} \oplus u_k, \qquad P^{-}_k = F_k P_{k-1} F_k^\top + G_k Q_k G_k^\top
+```
 
-    ```math
-    K_k = P^{-}_k \left(P^{-}_k + R_k\right)^{-1}, \qquad
-    \hat{X}_k = \hat{X}^{-}_k + K_k\left(Z_k - \hat{X}^{-}_k\right), \qquad
-    P_k = (I - K_k) P^{-}_k (I - K_k)^\top + K_k R_k K_k^\top
-    ```
+The noise $`Q_k`$ grows with the distance travelled (5 % along and across the motion), with the rotation (2 %)
+and with time (slides that the wheels do not see: 3 mm/√s).
 
-    $`R_k`$ = (3 mm, 3 mm, 0.002 rad)², multiplied by $`(0.85/f_{in})^2`$ when a fraction $`f_{in}`$ below 0.85 of the
-    points matches. The weight of the LiDAR therefore grows when the robot moves and drops at rest or with a poor
-    scan.
-  - Each correction is applied over 0.2 s, so that it does not jump. The covariance is published with the pose on
-    `/lidar/odom`.
+**EKF correction** at each accepted scan, with the LiDAR pose $`Z_k`$:
+
+```math
+\begin{aligned}
+K_k &= P^{-}_k \left(P^{-}_k + R_k\right)^{-1} \\
+\hat{X}_k &= \hat{X}^{-}_k + K_k\left(Z_k - \hat{X}^{-}_k\right) \\
+P_k &= (I - K_k)\, P^{-}_k\, (I - K_k)^\top + K_k R_k K_k^\top
+\end{aligned}
+```
+
+$`R_k`$ = (3 mm, 3 mm, 0.002 rad)², multiplied by $`(0.85/f_{in})^2`$ when a fraction $`f_{in}`$ below 0.85 of the
+points matches. The weight of the LiDAR therefore grows when the robot moves and drops at rest or with a poor
+scan. Each correction is applied over 0.2 s, so that it does not jump. The covariance is published with the pose
+on `/lidar/odom`.
 
 **What the recorded runs show.** At rest, the corrections of the scan matching are 2 mm and 0.06° per scan: this
 is the noise of the LiDAR pose. It is the same with 103, 129 or 259 points per scan. Within a run, the scans with
