@@ -81,6 +81,7 @@ Use `--save report.png --no-show` to export without a window, or pass CSV files 
 | `nvidia_gpu` | `auto` | render the GUIs on the NVIDIA GPU of hybrid laptops (`auto` if `nvidia-smi` exists, `true`, `false`) |
 | `auto_shutdown` | `false` | stop everything at the end of the run |
 | `predictor`, `predictor_delay` | `false`, `0.21` | delay predictor (see [Real robot](#real-robot)); use with `scenario:=real_robot_delay` |
+| `lidar_smoothing`, `lidar_fusion` | `0.5`, `smoother` | with `feedback:=lidar`: fusion of the odometry and the LiDAR pose, `smoother` (fixed time constant `lidar_smoothing`), `adaptive` (time constant following the quality of each scan) or `ekf` (Kalman filter odometry + IMU + LiDAR) |
 | `log_dir`, `run_name` | `~/rnc_results`, auto | where and under which name the run is saved |
 
 Controller gains, trajectory sizes and the robot area are in [`config/controllers.yaml`](config/controllers.yaml).
@@ -313,8 +314,16 @@ ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
   `lidar_smoothing` (0.5 s): fed back raw, they made the real robot oscillate (largest jump 16 mm -> 1 mm).
   The odometry prior of a scan is taken at the middle of its revolution (the LDS-01 stamps a scan when it
   ends), which divides the largest heading corrections by 1.4 to 2 on the recorded runs. `lidar_replay` also
-  reports the number of valid LiDAR points per scan (about 250 in the room of the project; the matching gets
-  noisy below 150) and whether the LiDAR pose published during the recorded run was smoothed.
+  reports the number of valid LiDAR points per scan (about 250 in the room of the project) and whether the LiDAR
+  pose published during the recorded run was smoothed; with `--fusions` it compares the fusions below on the run.
+  `lidar_fusion` (`pose_fusion.py`) chooses how the odometry and the LiDAR pose are fused: `smoother` (default,
+  fixed `lidar_smoothing`), `adaptive` (time constant scaled at each scan by residual / √(matched points)) or `ekf`
+  (extended Kalman filter: the odometry predicts with a noise growing with the distance, the rotation and time;
+  each scan corrects with a noise growing when few points match; the covariance is published on `/lidar/odom`).
+  On the recorded runs the noise of the scan matching does not depend on the number of points (2 mm per scan at
+  rest with 103 to 259 points): the adaptive smoothing behaves like a fixed time constant equal to its average, and
+  the EKF like the fixed smoothing with a little less heading agitation. In Gazebo (20 N gust) the EKF tracks at
+  5.4 mm instead of 8.9 mm before the gust, for 10 % more agitation (main README).
   `check_lidar_scale` checks the LiDAR against the odometry and a tape measure (50 cm straight move).
 - **`identify_robot`**: open-loop steps (turns on the spot up to 2 rad/s, ±20 cm forward/backward), then a fit of
   delay, first-order lag, acceleration limit and gain on each channel, and an offline simulation of `inh_smc` and

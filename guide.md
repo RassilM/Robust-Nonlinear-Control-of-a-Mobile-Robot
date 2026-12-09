@@ -746,6 +746,13 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
   trajectoire (erreur réelle 98 mm).
 - Avec le LiDAR, chaque poussée est corrigée en moins de 4 s (erreur réelle 25 mm, quatre fois moins).
 
+**Résultat avec des poussées à la main** (essai `push_lidar_2`, contrôleur sur le LiDAR ; figure
+`documentation/real_push_lidar_2.png`) : cinq poussées brèves, de côtés différents, font glisser le robot de 4 à
+6 cm chacune. Chaque poussée est vue et corrigée : l'erreur culmine entre 26 et 55 mm, puis revient sous 2 cm 1 à
+2 s après la poussée (sauf après la quatrième, interrompue par la cinquième 3 s plus tard). Sur tout le tour : RMSE 19,5 mm, erreur maximale 55 mm, aucun arrêt de sécurité. Les poussées se retrouvent
+dans le bag (`record:=true`) : saut de l'écart entre la pose LiDAR et l'odométrie, main vue à 20-25 cm du LiDAR,
+rotation mesurée par l'IMU.
+
 Pour que l'essai odométrie montre une différence, le robot doit **glisser** : avec un ventilateur faible, les moteurs
 tiennent leur vitesse et l'odométrie voit tout.
 
@@ -777,6 +784,17 @@ tiennent leur vitesse et l'odométrie voit tout.
 - **Assez de points LiDAR** : le recalage a besoin de murs et de meubles à moins de 3,5 m tout autour. Dans la pièce
   du projet, le LDS-01 renvoie environ 250 points par scan ; pendant `fan_lidar_3`, seulement 100 (même à l'arrêt) et
   ses corrections étaient deux fois plus bruitées. Placer le robot près des meubles, nettoyer la fenêtre du LiDAR.
+- **Autres fusions odométrie + LiDAR** (`lidar_fusion`, `smoother` par défaut) : `lidar_fusion:=adaptive` adapte
+  la constante de temps à la qualité de chaque scan (résidu du recalage, nombre de points appariés) ;
+  `lidar_fusion:=ekf` est un filtre de Kalman étendu. L'odométrie (roues + cap de l'IMU) y prédit avec une
+  incertitude qui grandit avec la distance, la rotation et le temps ; chaque scan corrige avec une incertitude
+  qui grandit quand peu de points sont appariés. Sur les essais enregistrés, le bruit du recalage ne dépend pas du
+  nombre de points (2 mm par scan à l'arrêt, de 103 à 259 points) : la version adaptative revient à choisir une
+  constante de temps fixe plus longue, et l'EKF se comporte comme le lissage fixe, avec un cap un peu plus calme.
+  Dans Gazebo (rafale de 20 N), l'EKF suit mieux que le lissage fixe (5,4 mm au lieu de 8,9 mm avant la rafale,
+  retour sous 1 cm 4 s plus tôt) pour 10 % d'agitation en plus : c'est la fusion à essayer ensuite sur le robot,
+  avec le même essai ventilateur que `fan_lidar_5` (`feedback:=lidar lidar_fusion:=ekf`).
+  Pour comparer les trois sur un essai enregistré : `ros2 run tb3_robust_control lidar_replay <dossier>_bag --fusions`.
 - **Contrôler un essai enregistré** (`record:=true`) : `ros2 run tb3_robust_control lidar_replay <dossier>_bag`
   affiche le nombre de points par scan, si la pose LiDAR publiée était lissée, et rejoue le recalage hors ligne.
 - **Limites** : le LiDAR tourne à 5 Hz ; la pose est recalée sur les derniers scans (pas de carte globale), elle peut

@@ -6,9 +6,11 @@ wind). It is published on /lidar/odom (nav_msgs/Odometry, world frame) at the ra
 odometry: on the real robot the controller logs it as the true pose, and with feedback:=lidar
 (robot or simulation) the controller uses it. The corrections of the scan matching (a jump at
 each scan) are spread over `smoothing` seconds (PoseSmoother): fed back raw, they made the
-angular velocity command of the real robot oscillate. With publish_tf, the transform
-world -> odom is published for RViz (real robot; in Gazebo, RViz shows the robot at its true
-pose).
+angular velocity command of the real robot oscillate. Parameter `fusion` (pose_fusion): smoother
+(that fixed time constant), adaptive (time constant following the quality of each scan) or ekf
+(Kalman filter of the odometry and the LiDAR; its covariance is published with the pose).
+With publish_tf, the transform world -> odom is published for RViz (real robot; in Gazebo, RViz
+shows the robot at its true pose).
 
 With imu_odometry (simulation), the odometry used as the prior is recomputed like the driver of
 the real robot does: wheel speed (/odom twist) integrated along the IMU heading (/imu). Gazebo's
@@ -28,6 +30,8 @@ import bisect
 import math
 import signal
 
+import numpy as np
+
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 import rclpy
@@ -40,7 +44,8 @@ from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
 from .controller_node import yaw_from_quaternion
 from .lidar_localization import (compose, inverse, LidarLocalization, LocalizationConfig,
-                                 PoseSmoother, scan_time_reference, scan_to_points)
+                                 scan_time_reference, scan_to_points)
+from .pose_fusion import describe, make_fusion
 
 REST_SPEED = 0.005      # [m/s]   the robot is at rest below these velocities...
 REST_YAW_RATE = 0.02    # [rad/s]
@@ -86,10 +91,12 @@ class LidarPoseNode(Node):
                 'keyframe_distance', defaults.keyframe_distance).value,
             keyframe_angle=self.declare_parameter('keyframe_angle', defaults.keyframe_angle).value,
             keyframes=self.declare_parameter('keyframes', defaults.keyframes).value))
-        # time constant [s] of the smoothing of the scan matching corrections (0 = none)
-        self.smoother = PoseSmoother(self.declare_parameter('smoothing', 0.5).value)
+        # smoother | adaptive | ekf, and the time constant [s] of the smoothers (0 = none)
+        self.fusion = make_fusion(self.declare_parameter('fusion', 'smoother').value,
+                                  self.declare_parameter('smoothing', 0.5).value)
+        self.scan = None            # ScanMatch of a scan matched since the last published pose
         self.get_logger().info(
-            f'LiDAR localization: smoothing {self.smoother.tau} s, '
+            f'LiDAR localization: {describe(self.fusion)}, '
             f'{self.localization.cfg.keyframes} keyframes, odometry taken at mid-scan')
         self.odom = []              # (stamp, x, y, yaw), robot clock
         self.twist = (0.0, 0.0)
@@ -139,6 +146,7 @@ class LidarPoseNode(Node):
         points = scan_to_points(msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min,
                                 msg.range_max, self._mount())
         self.localization.update(points, odom)
+        self.scan = self.localization.last_match
         now = self._now()
         if self.last_report is None or now - self.last_report > 10.0:
             self.last_report = now
@@ -177,7 +185,8 @@ class LidarPoseNode(Node):
         if loc.pose is None or self.inconsistent or not self.odom:
             return
         odom = self.odom[-1][1:]
-        pose = self.smoother.update(self.odom[-1][0], odom, loc.pose_at(odom))
+        pose = self.fusion.update(self.odom[-1][0], odom, loc.pose_at(odom), self.scan)
+        self.scan = None
         if not self._consistent(odom[:2], pose[:2]):
             return
         wx, wy, wyaw = compose(self.spawn, pose)
@@ -190,6 +199,14 @@ class LidarPoseNode(Node):
         msg.pose.pose.orientation.z = math.sin(wyaw / 2.0)
         msg.pose.pose.orientation.w = math.cos(wyaw / 2.0)
         msg.twist.twist.linear.x, msg.twist.twist.angular.z = self.twist
+        cov = getattr(self.fusion, 'covariance', None)
+        if cov is not None:     # x, y, yaw of the 6 x 6 covariance, in the world frame
+            c, s = math.cos(self.spawn[2]), math.sin(self.spawn[2])
+            rot = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+            cov = rot @ cov @ rot.T
+            for i, a in enumerate((0, 1, 5)):
+                for j, b in enumerate((0, 1, 5)):
+                    msg.pose.covariance[6 * a + b] = float(cov[i, j])
         self.pub.publish(msg)
         if self.tf is None:
             return

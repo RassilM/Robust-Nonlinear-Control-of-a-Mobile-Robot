@@ -94,6 +94,15 @@ def icp(source, target_tree, target, init, iterations=20, max_dist=0.15):
 
 
 @dataclass
+class ScanMatch:
+    """Quality of the scan matching of one scan (used by the fusions of pose_fusion)."""
+    points: int             # valid points of the scan
+    inliers: float          # fraction of them matching the local map
+    residual: float         # median distance to the map [m]
+    accepted: bool          # False: rejected, the pose followed the odometry
+
+
+@dataclass
 class LocalizationConfig:
     keyframe_distance: float = 0.20     # [m]   new keyframe after this motion...
     keyframe_angle: float = 0.25        # [rad] ... or this rotation
@@ -114,6 +123,7 @@ class LidarLocalization:
         self.pose = None            # corrected pose at the last scan (map frame)
         self.odom = None            # odometry pose at the last scan
         self.accepted = self.rejected = 0
+        self.last_match = None      # ScanMatch of the last scan
 
     def _rebuild(self):
         from scipy.spatial import cKDTree
@@ -131,10 +141,11 @@ class LidarLocalization:
             self._rebuild()
             return self.pose
         prior = compose(self.pose, compose(inverse(self.odom), odom_pose))
-        pose, inliers, _ = icp(points, self.tree, self.map_points, prior)
+        pose, inliers, residual = icp(points, self.tree, self.map_points, prior)
         dx, dy, dth = compose(inverse(prior), pose)
         good = (inliers >= self.cfg.min_inliers and math.hypot(dx, dy) <= self.cfg.max_correction
                 and abs(dth) <= self.cfg.max_correction_angle)
+        self.last_match = ScanMatch(len(points), inliers, residual, good)
         if good:
             self.accepted += 1
         else:
@@ -171,7 +182,8 @@ class PoseSmoother:
         self.tau = tau
         self.pose = self.odom = self.time = None
 
-    def update(self, time, odom_pose, lidar_pose):
+    def update(self, time, odom_pose, lidar_pose, scan=None):
+        """Fused pose at odom_pose (scan: ScanMatch of a scan matched since the last call)."""
         if self.pose is None or self.tau <= 0.0:
             self.pose = lidar_pose
         else:

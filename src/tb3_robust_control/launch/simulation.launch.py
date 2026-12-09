@@ -48,6 +48,9 @@ ARGUMENTS = [
     ('lidar_keyframes', '10', 'feedback:=lidar: number of keyframes of the local map'),
     ('lidar_smoothing', '0.5', 'feedback:=lidar: time constant [s] smoothing the jumps of the '
      'LiDAR pose at each scan (0 = none)'),
+    ('lidar_fusion', 'smoother', 'feedback:=lidar: fusion of the odometry and the LiDAR pose: '
+     'smoother (fixed lidar_smoothing) | adaptive (time constant following the quality of each '
+     'scan) | ekf (Kalman filter odometry + IMU + LiDAR)'),
     ('wheel_friction', '1.0', 'wheel/floor friction coefficient (lower = more slip)'),
     ('saturation', 'diamond', 'diamond (wheel-speed limits) | box (as in the paper) | none'),
     ('log_dir', '~/rnc_results', 'directory of the CSV/JSON run logs'),
@@ -198,6 +201,7 @@ def launch_setup(context):
                                          'imu_odometry': True,   # heading from the IMU
                                          'keyframes': int(arg['lidar_keyframes']),
                                          'smoothing': float(arg['lidar_smoothing']),
+                                         'fusion': arg['lidar_fusion'],
                                          'spawn_x': x0, 'spawn_y': y0, 'spawn_yaw': yaw0}]))
     controller = Node(
         package='tb3_robust_control', executable='controller_node', output='screen',

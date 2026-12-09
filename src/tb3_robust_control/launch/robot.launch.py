@@ -30,6 +30,7 @@ from datetime import datetime
 
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction
 from launch_ros.actions import Node
+from tb3_robust_control.pose_fusion import FUSIONS
 from tb3_robust_control.trajectories import make_trajectory
 import yaml
 
@@ -48,6 +49,9 @@ ARGUMENTS = [
      '(measured with check_lidar_scale)'),
     ('lidar_smoothing', '0.5', 'time constant [s] smoothing the jumps of the LiDAR pose at each '
      'scan (0 = none; raw jumps make the robot oscillate with feedback:=lidar)'),
+    ('lidar_fusion', 'smoother', 'fusion of the odometry and the LiDAR pose: smoother (fixed '
+     'lidar_smoothing) | adaptive (time constant following the quality of each scan) | ekf '
+     '(Kalman filter odometry + IMU + LiDAR)'),
     ('feedback', 'odom', 'pose used by the controller: odom (wheels + IMU) | lidar (LiDAR '
      'localization, implies lidar:=true)'),
     ('predictor', 'false', 'delay predictor: control the pose the robot will have when the '
@@ -106,12 +110,15 @@ def launch_setup(context):
             arg['measured_velocity'].lower() == 'true'
     if arg['feedback'] not in ('odom', 'lidar'):
         raise RuntimeError("feedback must be 'odom' or 'lidar'")
+    if arg['lidar_fusion'] not in FUSIONS:
+        raise RuntimeError(f"lidar_fusion must be one of {', '.join(FUSIONS)}")
     lidar = arg['lidar'].lower() == 'true' or arg['feedback'] == 'lidar'
     spawn = {'spawn_x': xs, 'spawn_y': ys, 'spawn_yaw': yaws}
     actions = [
         LogInfo(msg=(f"[tb3_robust_control] REAL ROBOT: controller={arg['controller']} "
                      f"trajectory={arg['trajectory']} scenario={scenario_name} "
                      f"duration={arg['duration']} s feedback={arg['feedback']} lidar={lidar} "
+                     + (f"lidar_fusion={arg['lidar_fusion']} " if lidar else '') +
                      f"predictor={arg['predictor']}. "
                      'The reference starts at the current pose of the robot and stays within '
                      f'{radius:.2f} m of it. Ctrl+C stops the robot.')),
@@ -149,7 +156,8 @@ def launch_setup(context):
         actions.append(Node(package='tb3_robust_control', executable='lidar_pose_node',
                             output='screen',
                             parameters=[{**spawn, 'lidar_yaw': float(arg['lidar_yaw']),
-                                         'smoothing': float(arg['lidar_smoothing'])}]))
+                                         'smoothing': float(arg['lidar_smoothing']),
+                                         'fusion': arg['lidar_fusion']}]))
     if arg['record'].lower() == 'true':
         bag = os.path.join(os.path.expanduser(arg['log_dir']),
                            f"{arg['run_name'] or 'run'}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_bag")

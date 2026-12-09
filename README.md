@@ -325,6 +325,9 @@ simulation).
 | `launch/robot.launch.py`, `launch/simulation.launch.py` | argument `lidar_smoothing` (default 0.5 s, `0` = raw pose) |
 | `tb3_robust_control/lidar_replay.py` | on a recorded run (`record:=true`): valid LiDAR points per scan, and whether the published pose was smoothed |
 | `test/test_lidar_pose.py` | no lag on the odometry motion, a 1 cm jump spread over 2 s, a slide still seen, mid-scan time |
+| `tb3_robust_control/pose_fusion.py` | `AdaptiveSmoother` and `PoseEKF` (`lidar_fusion`, below); `ScanMatch` (quality of each scan) in `lidar_localization.py` |
+| `tb3_robust_control/lidar_replay.py --fusions` | offline comparison of the fusions on a recorded run |
+| `test/test_pose_fusion.py` | adaptive time constant, EKF without lag, correction spread and slide followed, poor scan trusted less, heading across ±π |
 
 **Check on the robot**: the startup line above must appear when launching with `lidar:=true` or `feedback:=lidar`
 (otherwise the PC runs an older version: `git pull` and rebuild). After a recorded run,
@@ -343,6 +346,94 @@ smoothed pose.
 
 Taking the odometry at mid-scan divided the largest heading corrections of the scan matching by 1.4 to 2 on the
 recorded real runs, without changing the measured distance (0.956 times the odometry, 0.94 with a tape measure).
+
+### Adaptive smoothing and Kalman filter (`lidar_fusion`)
+
+```bash
+ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback:=lidar lidar_fusion:=ekf
+```
+
+Two other fusions of the odometry and the LiDAR pose can replace the fixed smoothing above
+(`lidar_fusion:=smoother`, the default, validated on the real robot). They are in `pose_fusion.py`.
+
+- **`adaptive`**: the time constant is set at each scan from the expected error of the scan matching, the median
+  residual $`r`$ over the square root of the matched points $`n`$:
+  $`\tau = \tau_0\,\sigma/\sigma_{ref}`$ with $`\sigma = r/\sqrt{n}`$, between 0.25 and 1.5 s. The reference
+  $`\sigma_{ref}`$ = 0.70 mm is the median of `fan_lidar_4`, the real run made with $`\tau_0`$ = 0.5 s. With fewer
+  or worse matched points, the filter is slower.
+- **`ekf`**: extended Kalman filter on the pose $`X = (x, y, \theta)`$ with its covariance $`P`$.
+  - **Prediction** at each odometry message, with the increment $`u_k = o_{k-1}^{-1} \oplus o_k`$ (wheel distance
+    along the IMU heading):
+
+    ```math
+    \hat{X}^{-}_k = \hat{X}_{k-1} \oplus u_k, \qquad P^{-}_k = F_k P_{k-1} F_k^\top + G_k Q_k G_k^\top
+    ```
+
+    The noise $`Q_k`$ grows with the distance travelled (5 % along and across the motion), with the rotation (2 %)
+    and with time (slides that the wheels do not see: 3 mm/√s).
+  - **Correction** at each accepted scan, with the LiDAR pose $`Z_k`$:
+
+    ```math
+    K_k = P^{-}_k \left(P^{-}_k + R_k\right)^{-1}, \qquad
+    \hat{X}_k = \hat{X}^{-}_k + K_k\left(Z_k - \hat{X}^{-}_k\right), \qquad
+    P_k = (I - K_k) P^{-}_k (I - K_k)^\top + K_k R_k K_k^\top
+    ```
+
+    $`R_k`$ = (3 mm, 3 mm, 0.002 rad)², multiplied by $`(0.85/f_{in})^2`$ when a fraction $`f_{in}`$ below 0.85 of the
+    points matches. The weight of the LiDAR therefore grows when the robot moves and drops at rest or with a poor
+    scan.
+  - Each correction is applied over 0.2 s, so that it does not jump. The covariance is published with the pose on
+    `/lidar/odom`.
+
+**What the recorded runs show.** At rest, the corrections of the scan matching are 2 mm and 0.06° per scan: this
+is the noise of the LiDAR pose. It is the same with 103, 129 or 259 points per scan. Within a run, the scans with
+a larger residual or fewer matched points do not have larger corrections. When the robot moves, the odometry adds
+4 to 7 % of the distance along the motion (the wheels measure 50 cm for 47 cm) and 0.8 mm per scan across it,
+always to the same side. The LiDAR mounted 2.5° off would give this lateral drift (`check_lidar_scale`).
+
+**Offline comparison on the recorded runs** (`lidar_replay <bag> --fusions`): the pose sent to the controller is
+rebuilt at each odometry message.
+- *Agitation*: motion that the fusion adds to the odometry at each message, across the robot and in heading (99 %
+  below). The controller turns to follow it.
+- *Gap*: RMS distance to the odometry corrected by the LiDAR corrections averaged over ±0.5 s around each time (a
+  non-causal reference, the best estimate without a ground truth).
+
+| Recorded run (points per scan) | raw LiDAR pose | `smoother` 0.5 s | `adaptive` | `ekf` |
+|---|---|---|---|---|
+| `bag_nominal_1` (259): agitation across / heading, gap | – | 0.56 mm / 0.41 mrad, 3.9 mm | 0.56 mm / 0.43 mrad, 4.3 mm | 0.57 mm / 0.35 mrad, 4.0 mm |
+| `fan_lidar_3` (103) | 9.9 mm / 4.8 mrad, 5.2 mm | 1.16 mm / 0.54 mrad, 5.8 mm | 0.84 mm / 0.41 mrad, 7.8 mm | 1.17 mm / 0.46 mrad, 6.1 mm |
+| `fan_lidar_5` (129) | 8.9 mm / 6.2 mrad, 5.7 mm | 1.29 mm / 0.94 mrad, 8.6 mm | 1.16 mm / 0.96 mrad, 9.8 mm | 1.30 mm / 0.86 mrad, 9.0 mm |
+| `fan_odom_1` (127) | 9.2 mm / 5.8 mrad, 5.5 mm | 1.36 mm / 0.76 mrad, 8.6 mm | 1.00 mm / 0.66 mrad, 10.3 mm | 1.41 mm / 0.57 mrad, 9.1 mm |
+
+All three fusions divide the agitation of the raw pose by about 7. The adaptive smoothing chose a longer time
+constant on these runs (0.64 to 1.02 s on average), so it is calmer but later. A fixed time constant equal to that
+average gives nearly the same result (for example `fan_lidar_3`: 0.84 mm and 7.8 mm adaptive, 0.85 mm and 7.7 mm
+with a fixed 0.9 s). Following the scan quality brings nothing more, which matches the noise measured above. The EKF
+behaves like the fixed smoothing, with 9 to 25 % less heading agitation and a gap larger by 3 to 6 %.
+
+**Closed loop in Gazebo** (ground truth), 20 N gust at t = 70 s, one run per fusion:
+
+```bash
+ros2 launch tb3_robust_control simulation.launch.py controller:=inh_smc_tuned feedback:=lidar \
+  scenario:=wind_gust duration:=100 lidar_fusion:=ekf
+```
+
+| Fusion | RMSE before the gust (5–70 s) | RMSE, whole run | Back below 1 cm, after the gust starts | Largest error of the fused pose | Mean \|dω/dt\| before the gust |
+|---|---|---|---|---|---|
+| `smoother` 0.5 s (default) | 8.9 mm | 52.5 mm | 10.6 s | 156 mm | 0.111 rad/s² |
+| `smoother` 0.25 s | 6.3 mm | 47.5 mm | 6.6 s | 98 mm | 0.150 rad/s² |
+| `adaptive` | 4.9 mm | 52.5 mm | 6.7 s | 119 mm | 0.140 rad/s² |
+| `ekf` | 5.4 mm | 52.5 mm | 6.8 s | 156 mm | 0.122 rad/s² |
+
+In Gazebo the two new fusions track better than the fixed 0.5 s smoothing (about 5 mm instead of 9 mm before the
+gust) and come back about 4 s sooner after it. A fixed 0.25 s smoothing does about as well but agitates ω the most.
+The EKF gives the best compromise: 5.4 mm with 10 % more agitation. During the 2 s gust itself, every fusion lags
+the real slide by 10 to 16 cm: the LiDAR sees the slide, but each correction is spread out. These are single runs.
+
+**Conclusion.** The default stays `smoother` 0.5 s, validated on the real robot. On the recorded real runs the EKF
+gives the same pose with a slightly calmer heading, and in Gazebo it tracks better: `lidar_fusion:=ekf` is the one
+to try next on the real robot (same fan run as `fan_lidar_5`). The adaptive smoothing is not worth it: on the real
+robot, the quality of a scan does not predict the noise of its LiDAR pose.
 
 ### Real-robot example: fan with LiDAR localization
 
@@ -426,6 +517,61 @@ The table stops at 68 s. At 69–71 s, in both runs, the fan stands right in fro
 LiDAR). It turns the robot 26° clockwise in one second, against the command, and the IMU measures it: the fan
 deflects the robot (17 cm in `fan_lidar_5`). Over the whole lap, the real RMSE is 95 mm with the odometry and 44 mm with the LiDAR.
 
+### Real-robot example: pushes by hand with LiDAR localization
+
+```bash
+ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback:=lidar record:=true \
+  run_name:=push_lidar_2
+```
+
+The robot tracks the figure-eight with `inh_smc_tuned` and the LiDAR localization as feedback (smoothed over
+0.5 s, the default `lidar_fusion:=smoother`). During the lap it is pushed by hand five times, from different
+sides: short shoves of about half a second that make it slide by 4 to 6 cm. The wheels do not measure such a
+slide; the LiDAR does.
+
+![Real robot, RViz replay: pushed by hand five times with LiDAR feedback](documentation/real_push_lidar_2.gif)
+
+*Real robot, RViz replay of the recorded run, 4× speed. Green: reference; blue: LiDAR pose used by the controller;
+orange: wheel odometry alone (not used), which drifts away from the real path at each slide; red: LiDAR scan of the
+room.*
+
+**How the pushes are found.** There is no force sensor on the robot. Each push is located in the recorded bag
+(`record:=true`) by a jump of the gap between the LiDAR pose and the wheel odometry: the slide the wheels do not
+measure. For most pushes the LiDAR also sees the hand 20 to 25 cm away, and the IMU measures a rotation that the
+command did not ask for.
+
+| Push | Time | Side of the hand | Slide seen by the LiDAR | Error at the push → peak | Back below 2 cm |
+|---|---|---|---|---|---|
+| 1 | 3.7–4.1 s | right | 6 cm | 7 → 28 mm | 2.2 s after the push |
+| 2 | 18.6–19.4 s | left | 5–6 cm | 8 → 26 mm | 1.1 s after the push |
+| 3 | 33.2–36.6 s (two contacts) | rear right (second contact) | 5 cm, then 5 cm | 11 → 41 mm | at 36.6 s: the second contact pushes the robot back toward the reference |
+| 4 | 53.9–54.5 s | front | 5–6 cm | 11 → 55 mm | not yet: 28 mm when push 5 comes, 3 s later |
+| 5 | 57.7–58.1 s | right | 4 cm | 28 → 40 mm | 2.1 s after the push (60.2 s) |
+
+![Real robot, pushes by hand with LiDAR feedback: path and tracking error](documentation/real_push_lidar_2.png)
+
+*Left: real path (LiDAR pose), wheel odometry and reference; circles: start of each push. Right: tracking error;
+grey bands: pushes.*
+
+- **Each push is seen and corrected.** The error peaks 0.6 to 1.3 s after the hand leaves (pushes 1, 2, 4 and 5):
+  the smoothing shows a slide about 0.3 s late, and the robot responds about 0.25 s after a command. The error is
+  then back below 2 cm 1.1 to 2.2 s after the push, except after push 4 (largest error, 55 mm), which push 5
+  interrupts.
+- **Without a push the error stays at 15 mm on average** (RMSE 16 mm), with peaks of 29 and 34 mm in the turns
+  of the two loops of the figure-eight (16 s and 65 s). Pushes 1 and 2 therefore hardly stand out from the
+  normal tracking; pushes 3 to 5 do.
+- **The wheel odometry misses the slides.** The odometry drifts up to 16 cm away from the real path (at 27 s,
+  slides and its own drift together). It is not used here. With the odometry as feedback, the robot would have stayed
+  off the reference after each slide, as in `fan_odom_1` above. Pushes by hand cannot be repeated exactly, so no
+  odometry run was made for this comparison.
+
+| Run (2–75 s) | Feedback | RMSE | Mean | Max | Time with an error > 5 cm | Safety stop |
+|---|---|---|---|---|---|---|
+| `push_lidar_2` | LiDAR localization (smoothed) | 19.5 mm | 16.7 mm | 55 mm | 1.6 % | none |
+
+Errors are measured with the LiDAR pose, which is also the pose used by the controller (there is no exact pose on
+the real robot). The scans had about 158 valid points each (about 250 in a clear room).
+
 ## Repository Structure
 
 ```
@@ -439,6 +585,7 @@ Robust-Nonlinear-Control-of-a-Mobile-Robot/
 │   ├── worlds/                  # Gazebo worlds: furnished room (2 m x 2 m robot area), empty
 │   ├── rviz/                    # RViz view
 │   └── test/                    # closed-loop unit tests (no ROS needed)
+├── results/                     # real-robot runs: CSV and JSON logs, recorded bags (record:=true)
 ├── README.md
 └── LICENSE
 ```
