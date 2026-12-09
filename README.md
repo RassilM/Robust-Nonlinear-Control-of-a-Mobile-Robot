@@ -438,19 +438,28 @@ written against a scale error (slam_toolbox shrank the path to 60 %). It judged 
 accumulated since the start, from 0.5 m on. When the blower holds the robot back, the wheels slip: the odometry
 counts a distance the robot did not travel, and over a 2 s window the LiDAR pose moves down to 27 % of it
 (`fan_lidar_5`). In the first metre of the run, one such gust was enough. Unlike a slip, a scale error shortens every
-window. The pose is now withdrawn only when 3 windows of 2 s in a row (6 s) are all out of [0.8, 1.25], on the same
-side. Per-window ratios of the 5 recorded laps:
+window. The pose was then withdrawn only when 3 windows of 2 s in a row (6 s) were all out of [0.8, 1.25], on the
+same side. Per-window ratios of the 5 recorded laps:
 
-| | Cumulative ratio from 0.5 m (before) | 3 windows in a row (now) |
+| | Cumulative ratio from 0.5 m (first rule) | 3 windows in a row (second rule) |
 |---|---|---|
 | Recorded laps, as they are | never withdrawn | never withdrawn |
 | Same laps, their 2 worst windows moved to the start | withdrawn on 2 of 5 | never withdrawn |
 | Same laps, LiDAR ranges scaled by 0.6 or 0.7 | withdrawn after 6 s of motion | withdrawn after 6 s of motion |
 
-A slip lasting 6 s or more (robot held back by the wind all that time) still cannot be told from a scale error: the
-LiDAR is withdrawn, and the message names this cause.
+A slip lasting 6 s or more (robot held back by the wind all that time) still cannot be told from a scale error, and
+the final blower runs of 9 December 2026 had one each: the blower held the robot back for 6 s (27 to 58 % of the
+odometry distance per window) and the LiDAR was withdrawn at 24 to 34 s. The slides that came later were no longer
+corrected: in the filmed run (`fan_lidar_wind_versionfinale5`, withdrawn at 30.2 s) the real robot ended its lap
+11 to 13 cm from its start (robot tracked in the video; 9 cm with the localization replayed offline on the scans),
+while RViz, which then shows the odometry, put it back on its start. **The check now only logs a warning**
+(`The LiDAR pose moved NN % of the distance measured by the odometry for 6 s: ... The LiDAR pose is kept.`, once per
+episode) and the LiDAR pose stays in use; only a lost localization withdraws it. The known source of a scale error,
+slam_toolbox, is no longer used; a wrong mounting or range scale is checked before the runs with `check_lidar_scale`,
+and a warning that comes back all along a run without wind points to it.
 
-**Withdrawn LiDAR: the robot keeps tracking.** A withdrawn LiDAR pose used to be no longer published, and the
+**Withdrawn LiDAR: the robot keeps tracking.** A withdrawn LiDAR pose (lost localization) used to be no longer
+published, and the
 controller stopped the robot (`Safety stop: no odometry`): one strong gust ended the run. The published pose now
 follows the wheel odometry from the last LiDAR pose (the world → odom correction is frozen) until the end of the
 run. With `feedback:=lidar` the robot keeps tracking as with `feedback:=odom`: its slides are no longer corrected,
@@ -563,16 +572,24 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
 
 Two runs of 9 December 2026 (CSV, JSON and bag in `results/`). A person blows on the robot with a cordless leaf
 blower, moving around it. The blower makes the robot slide by up to 20 cm and turns it by up to 53°, against the
-command. Only the pose used by the controller changes. In both runs the LiDAR localization runs and gives the real
-position of the robot. Under each heading, the curves of the run: path, position, heading and x/y errors measured
-with the LiDAR pose, and the velocity commands against the reference.
+command. Only the pose used by the controller changes. Under each heading, the curves of the run: path, position,
+heading and x/y errors measured with the LiDAR pose, and the velocity commands against the reference.
+
+> **Correction (found after the runs).** In both runs the consistency check of the time withdrew the LiDAR pose
+> when the blower held the robot back for 6 s: at 34.0 s in `odom_only`, at 30.2 s in
+> `fan_lidar_wind_versionfinale5` (the check now only warns, see "Wheel slip and the consistency check"). From then
+> on, the "LiDAR pose" of the CSV and of the curves below is the wheel odometry from the last LiDAR pose: it no
+> longer shows the slides, and in the LiDAR run the controller was driven by it. The real errors of the table below
+> come from the LiDAR localization replayed offline on the scans of the bag, without the withdrawal. On the filmed
+> run this replay follows the robot tracked in the video within 10 mm (median).
 
 **Feedback: wheel odometry (`odom_only`)**
 
 ![Real robot, leaf blower with the wheel odometry as feedback: path, errors and velocity commands](documentation/real_odom_only_results.png)
 
 *The gap between the LiDAR pose (blue) and the wheel odometry (orange) is the slide caused by the blower: 21 cm at
-20 s, still 7 cm at the end of the lap. The controller never sees it. It only sees the rotations, measured by the
+20 s. The controller never sees it. From 34.0 s the blue curve is the odometry (LiDAR withdrawn, gap frozen at 7 cm);
+replayed offline, the localization puts the real robot 32 cm from its start at the end of the lap. It only sees the rotations, measured by the
 IMU that gives the heading of the odometry: +45° at 12 s and −52° at 54 s, both against the ω command. Each one takes
 the robot away from the reference, as the controller sees it too (up to 30 cm at 57 s). From 68 s the controller
 drives backwards to get back to the reference (v < 0).*
@@ -581,29 +598,33 @@ drives backwards to get back to the reference (v < 0).*
 
 ![Real robot, leaf blower with the LiDAR localization as feedback: path, errors and velocity commands](documentation/real_fan_lidar_wind_versionfinale5_results.png)
 
-*Three blower episodes, each corrected. From 6 s the robot slides by 20 cm (gap to the wheel odometry) and turns by
-53°: peak of 219 mm at 9.4 s, back below 2 cm 6.3 s later. At 27–30 s it slides back (139 mm, below 2 cm 4.4 s
-later). At 39 s the blower turns it by 43° without a slide (213 mm, below 2 cm 5.2 s later). After 48 s the error
-stays below 2 cm (RMSE 8.5 mm). On the right lobe the wheel odometry (orange) stays 20 cm outside the real path: this
-is the slide the controller corrected.*
+*From 6 s the robot slides by 20 cm (gap to the wheel odometry) and turns by 53°: peak of 219 mm at 9.4 s, back
+below 2 cm 6.3 s later, corrected with the LiDAR. At 24–28 s the blower holds the robot back: the wheels turn, the
+robot hardly moves (27 to 58 % of the odometry distance per 2 s window), and the LiDAR pose is withdrawn at 30.2 s.
+From then on the blue curve is the wheel odometry from the last LiDAR pose (constant gap to the orange curve), and
+the controller is driven by it: the slide back at 27–30 s, the 43° turn at 39 s and the later gusts are no longer
+corrected. The error below 2 cm after 48 s is the error of the odometry; replayed offline, the localization puts the
+real error up to 35 cm after 30 s and the robot 9 cm from its start at the end (video: 11 to 13 cm).*
 
 ![Real robot, leaf blower: real path and tracking error with the wheel odometry and with the LiDAR localization as feedback](documentation/real_odom_only_vs_lidar_vf5.png)
 
-- **Wheel odometry as feedback**: the slides are never seen. The real error stays above 5 cm for 89 % of the lap
-  (real RMSE 145 mm), and the robot ends the lap 7 cm from where the controller believes it is.
-- **LiDAR localization as feedback**: each slide is seen and corrected. After each episode the error is back below
-  2 cm in 4 to 6 s. The real RMSE is 84 mm, and 8.5 mm over the last 27 s of the lap.
+*Curves after 34.0 s (`odom_only`) and 30.2 s (LiDAR run): wheel odometry, not the real position (LiDAR withdrawn).*
 
-| Run (2–75 s) | Feedback | Error seen by the controller (RMSE) | Real error: RMSE / mean / max | Time with a real error > 5 cm |
-|---|---|---|---|---|
-| `odom_only` | wheel odometry | 108 mm | 145 / 129 / 301 mm | 89 % |
-| `fan_lidar_wind_versionfinale5` | LiDAR localization | 84 mm (same pose) | 84 / 50 / 219 mm | 28 % |
+- **Wheel odometry as feedback**: the slides are never seen. The real error stays above 5 cm for 86 % of the lap
+  (real RMSE 247 mm, up to 49 cm), and the robot ends the lap 32 cm from its start.
+- **LiDAR localization as feedback, until 30.2 s**: the first slide (20 cm and 53°) is seen and corrected, back
+  below 2 cm in 6.3 s. After the withdrawal the robot is driven by the odometry like in `odom_only`: real error up to
+  35 cm, and the robot ends the lap 11 to 13 cm from its start (video) while RViz shows it back on it.
 
-Real errors are measured with the LiDAR pose (there is no exact pose on the real robot); both runs had about 270
-valid LiDAR points per scan. The blower is held by hand, so the gusts are not the same in the two runs: the
-odometry run had more rotations. The difference that does not depend on the gusts is the slide, never corrected with
-the odometry and corrected in 4 to 6 s with the LiDAR. In both runs the LiDAR localization followed the robot until
-the end: its correction of the odometry changed until the last scan, so it was never withdrawn.
+| Run (2–75 s) | Feedback | Error seen by the controller (RMSE) | Real error: RMSE / mean / max | Time with a real error > 5 cm | Real distance to the start at the end |
+|---|---|---|---|---|---|
+| `odom_only` | wheel odometry | 108 mm | 247 / 214 / 489 mm | 86 % | 32 cm |
+| `fan_lidar_wind_versionfinale5` | LiDAR until 30.2 s, then odometry | 84 mm | 141 / 111 / 346 mm | 67 % | 9 cm (video: 11–13 cm) |
+
+Real errors: the LiDAR localization replayed offline on the scans of each bag (every scan matched, none rejected),
+as there is no exact pose on the real robot; both runs had about 270 valid LiDAR points per scan. The blower is
+held by hand, so the gusts are not the same in the two runs. These two runs do not show what the LiDAR feedback does
+over a whole lap: they must be redone with the current version, which keeps the LiDAR pose.
 
 #### Filmed run: `fan_lidar_wind_versionfinale5`
 
@@ -616,9 +637,10 @@ LiDAR scan (the blower appears in it when it comes close).
 
 ![Real robot, leaf blower with the LiDAR localization as feedback: video and synchronized RViz replay](documentation/real_fan_lidar_wind_versionfinale5_video.gif)
 
-*The three blower episodes of the curves above: the slide and the 53° turn from 6 s, the slide back at 27–30 s and
-the 43° turn at 39 s. Each time the blue path leaves the green reference and comes back to it within 4 to 6 s. The
-orange odometry stays outside the right lobe: the slide the wheels did not measure.*
+*The blower episodes of the curves above: the slide and the 53° turn from 6 s, corrected with the LiDAR; the
+blower holding the robot back at 24–28 s; the 43° turn at 39 s. From 30.2 s (LiDAR withdrawn) the blue path is the
+wheel odometry from the last LiDAR pose: it comes back on the green reference while the filmed robot does not, and
+it ends on the start while the robot stops 11 to 13 cm away from it (compare the start and the end of the video).*
 
 **How the videos are synchronized.** The phone videos carry no usable timestamp. The robot is tracked in the video
 (dark blob; the motion of the camera is compensated with ORB features and a homography of the floor), and its start

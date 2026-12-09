@@ -331,9 +331,10 @@ ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
   After 3 rejected scans in a row (a slide larger than the 25 cm / 17° gate, or one accumulated while the scans
   were masked), the pose is searched within 0.6 m and 34° of the odometry prediction and kept only without
   ambiguity (relocalization); a scan becomes a keyframe only if 60 % of its points match the map; with no matched
-  scan for `lost_timeout` (3 s) the LiDAR is withdrawn. It is withdrawn too when, for 3 windows of 2 s in a row,
-  the LiDAR pose travels less than 80 % (or more than 125 %) of the odometry distance: a scale error; a wheel
-  slip (wind) only affects the windows where it happens. Once withdrawn, the published pose follows the wheel
+  scan for `lost_timeout` (3 s) the LiDAR is withdrawn. When, for 3 windows of 2 s in a row, the LiDAR pose
+  travels less than 80 % (or more than 125 %) of the odometry distance, a warning is logged and the LiDAR pose is
+  kept: a scale error, or the wheels slipping while a blower holds the robot (withdrawing the pose then, as the
+  runs of 9 December 2026 did, lost the slides for the rest of the lap). Once withdrawn, the published pose follows the wheel
   odometry from the last LiDAR pose: the robot keeps tracking, without correcting its slides (main README,
   "Large slides").
   `check_lidar_scale` checks the LiDAR against the odometry and a tape measure (50 cm straight move).

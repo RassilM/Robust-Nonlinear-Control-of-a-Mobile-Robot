@@ -145,35 +145,30 @@ def test_smoothing_spreads_the_jump_of_a_scan_and_still_sees_a_slide():
     assert PoseSmoother(0.0).update(1.0, (0.0, 0.0, 0.0), (0.0, 0.01, 0.0))[1] == 0.01
 
 
-def withdrawn_at(ratios):
-    """Time at which the consistency check withdraws the LiDAR pose (None if never): the robot
-    drives at 0.12 m/s along x by the odometry, the LiDAR pose moves ratios[i] times as far during
-    the i-th window of 2 s."""
+def warnings_at(ratios):
+    """Times at which the consistency check warns: the robot drives at 0.12 m/s along x by the
+    odometry, the LiDAR pose moves ratios[i] times as far during the i-th window of 2 s."""
     pytest.importorskip('rclpy')
     from tb3_robust_control.lidar_pose_node import LidarPoseNode
-    node = SimpleNamespace(window=None, out=[], inconsistent=False, time=0.0,
-                           get_logger=lambda: SimpleNamespace(error=lambda text: None))
+    warned = []
+    node = SimpleNamespace(window=None, out=[], time=0.0,
+                           get_logger=lambda: SimpleNamespace(warn=warned.append))
     node._now = lambda: node.time
-    lidar = 0.0
+    lidar, times = 0.0, []
     for k in range(30 * 2 * len(ratios) + 1):   # odometry at 30 Hz
         node.time = k / 30
         if k:
             lidar += ratios[(k - 1) // 60] * 0.12 / 30
-        if not LidarPoseNode._consistent(node, (0.12 * k / 30, 0.0), (lidar, 0.0)):
-            assert node.inconsistent
-            return node.time
-    assert not node.inconsistent
-    return None
+        if LidarPoseNode._check_scale(node, (0.12 * k / 30, 0.0), (lidar, 0.0)):
+            times.append(pytest.approx(node.time))
+    assert len(warned) == len(times)
+    return times
 
 
-@pytest.mark.parametrize('scale, published',
-                         [(1.0, True), (1.1, True), (0.6, False), (1.4, False)])
-def test_lidar_pose_is_withdrawn_when_it_disagrees_with_the_odometry(scale, published):
-    """A wrong range scale (slam_toolbox: 60 %) shortens every window: withdrawn after 3 (6 s)."""
-    t = withdrawn_at([scale] * 5)
-    assert (t is None) is published
-    if not published:
-        assert t == pytest.approx(6.0)
+@pytest.mark.parametrize('scale, warned', [(1.0, []), (1.1, []), (0.6, [6.0]), (1.4, [6.0])])
+def test_a_lasting_disagreement_with_the_odometry_is_reported_once(scale, warned):
+    """A wrong range scale (slam_toolbox: 60 %) shortens every window: one warning at 6 s."""
+    assert warnings_at([scale] * 5) == warned
 
 
 @pytest.mark.parametrize('ratios', [
@@ -181,15 +176,15 @@ def test_lidar_pose_is_withdrawn_when_it_disagrees_with_the_odometry(scale, publ
     [1.0, 0.3, 0.5, 1.0, 0.3, 0.6, 1.0],  # two gusts
     [0.5, 1.4, 0.5, 1.4, 0.5],            # pushed back and forth: not a scale error
 ])
-def test_wheel_slips_do_not_withdraw_the_lidar_pose(ratios):
-    """The wind makes the wheels slip: the odometry counts a distance the robot did not travel.
-    A cumulative ratio judged after 0.5 m stopped the real robot after a gust in its first
-    metre."""
-    assert withdrawn_at(ratios) is None
+def test_short_wheel_slips_are_not_reported(ratios):
+    """The wind makes the wheels slip: the odometry counts a distance the robot did not travel."""
+    assert warnings_at(ratios) == []
 
 
-def test_a_slip_of_6_s_cannot_be_told_from_a_scale_error():
-    assert withdrawn_at([1.0, 0.5, 0.6, 0.7, 1.0]) == pytest.approx(8.0)
+def test_a_slip_of_6_s_is_reported_like_a_scale_error():
+    """It cannot be told from a scale error. Withdrawing the LiDAR pose then (blower holding the
+    real robot for 6 s) lost the slides for the rest of the run: it is only reported."""
+    assert warnings_at([1.0, 0.5, 0.6, 0.7, 1.0, 0.5, 0.5, 0.5]) == [8.0, 16.0]
 
 
 def test_imu_odometry_integrates_the_wheel_speed_along_the_imu_heading():
@@ -230,10 +225,11 @@ def test_the_replay_tells_whether_the_published_lidar_pose_was_smoothed():
     assert smoothed_fraction(smooth) == pytest.approx(1.0)
 
 
-@pytest.mark.parametrize('cause', ['inconsistent', 'lost'])
-def test_a_withdrawn_lidar_falls_back_on_the_odometry_without_a_jump(cause):
+@pytest.mark.parametrize('cause', ['disagreement', 'lost'])
+def test_only_a_lost_lidar_falls_back_on_the_odometry_without_a_jump(cause):
     """Publishing nothing once the LiDAR was withdrawn made the controller stop the robot (Safety
-    stop: no odometry); the pose now follows the odometry from the last LiDAR pose."""
+    stop: no odometry); the pose now follows the odometry from the last LiDAR pose. A disagreement
+    with the odometry (wheels slipping) keeps the LiDAR pose."""
     pytest.importorskip('rclpy')
     from builtin_interfaces.msg import Time
     from tb3_robust_control.lidar_pose_node import LidarPoseNode
@@ -242,15 +238,15 @@ def test_a_withdrawn_lidar_falls_back_on_the_odometry_without_a_jump(cause):
         localization=SimpleNamespace(pose=(0.0, 0.0, 0.0),
                                      pose_at=lambda o: (o[0] - 0.05, o[1] + 0.02, o[2])),
         fusion=SimpleNamespace(update=lambda t, odom, lidar, scan: lidar),
-        odom=[], dead_reckoning=None, scan=None, lost=False, withdraw=False,
+        odom=[], dead_reckoning=None, scan=None, lost=False, disagree=False,
         spawn=(0.0, 0.0, 0.0), base_frame='base_footprint', twist=(0.1, 0.0), tf=None,
         pub=SimpleNamespace(publish=sent.append),
         get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(to_msg=Time)))
-    node._consistent = lambda odom_xy, lidar_xy: not node.withdraw
+    node._check_scale = lambda odom_xy, lidar_xy: node.disagree
     for k in range(20):                         # odometry: 1 cm per step along x
         node.odom.append((k / 30, 0.01 * k, 0.0, 0.0))
         if k == 10:
-            node.withdraw = cause == 'inconsistent'
+            node.disagree = cause == 'disagreement'
             node.lost = cause == 'lost'
         LidarPoseNode._publish(node)
         if k == 12:     # LiDAR pose no longer followed: odometry moves it, slide (-5 cm) kept
@@ -258,5 +254,9 @@ def test_a_withdrawn_lidar_falls_back_on_the_odometry_without_a_jump(cause):
     xs = [m.pose.pose.position.x for m in sent]
     assert len(xs) == 20
     assert xs[9] == pytest.approx(0.09 - 0.05)
-    assert xs[19] == pytest.approx(0.19 - 0.05)
-    assert sent[19].pose.pose.position.y == pytest.approx(0.02)
+    if cause == 'lost':
+        assert xs[19] == pytest.approx(0.19 - 0.05)
+        assert sent[19].pose.pose.position.y == pytest.approx(0.02)
+    else:               # still the LiDAR pose
+        assert xs[19] == pytest.approx(0.19 - 0.3)
+        assert sent[19].pose.pose.position.y == pytest.approx(0.0)
