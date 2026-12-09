@@ -52,9 +52,9 @@ rosbag2_bagfile_information:
   compression_format: ""
   compression_mode: ""
   relative_file_paths:
-    - odom_lidar_wind_vf_20261209_131641_bag_0.db3
+    - odom_only_20261209_131641_bag_0.db3
   files:
-    - path: odom_lidar_wind_vf_20261209_131641_bag_0.db3
+    - path: odom_only_20261209_131641_bag_0.db3
       starting_time:
         nanoseconds_since_epoch: 1796818602362441789
       duration:

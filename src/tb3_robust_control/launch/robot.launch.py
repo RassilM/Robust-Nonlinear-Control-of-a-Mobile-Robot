@@ -42,6 +42,9 @@ ARGUMENTS = [
     ('scenario', 'nominal', 'software disturbances only: nominal | actuator_disturbance | '
      'sensor_noise | model_mismatch | path to a YAML file'),
     ('duration', '75.0', 'tracking duration [s] (one figure-eight lap = 75 s)'),
+    ('nu_max', '', 'inh_smc*: bound on the correction of the controller [m/s^2], which limits the '
+     'yaw rate used to come back after a disturbance (default: config/controllers.yaml, 0.03 for '
+     'inh_smc_tuned, none for inh_smc; 0 = no bound)'),
     ('measured_velocity', 'true', 'flatness controllers (inh_smc*, fbsmc): use the velocity measured '
      'by the odometry (true) or the commanded one (false, better when the odometry is noisy)'),
     ('lidar', 'false', 'LiDAR localization (scan matching): pose that sees the robot slide, logged '
@@ -112,6 +115,8 @@ def launch_setup(context):
     if arg['controller'] in ('inh_smc', 'inh_smc_tuned', 'fbsmc'):
         overrides[f"gains.{arg['controller']}.use_measured_velocity"] = \
             arg['measured_velocity'].lower() == 'true'
+    if arg['nu_max'] and arg['controller'] in ('inh_smc', 'inh_smc_tuned'):
+        overrides[f"gains.{arg['controller']}.nu_max"] = float(arg['nu_max'])
     if arg['feedback'] not in ('odom', 'lidar'):
         raise RuntimeError("feedback must be 'odom' or 'lidar'")
     if arg['lidar_fusion'] not in FUSIONS:
@@ -124,7 +129,8 @@ def launch_setup(context):
                      f"trajectory={arg['trajectory']} scenario={scenario_name} "
                      f"duration={arg['duration']} s feedback={arg['feedback']} lidar={lidar} "
                      + (f"lidar_fusion={arg['lidar_fusion']} " if lidar else '') +
-                     f"predictor={arg['predictor']}. "
+                     f"predictor={arg['predictor']}"
+                     + (f" nu_max={arg['nu_max']}" if arg['nu_max'] else '') + '. '
                      + ('' if safety else 'SAFETY STOPS OFF (safety:=false): keep a hand on '
                         'Ctrl+C. ') +
                      'The reference starts at the current pose of the robot and stays within '
