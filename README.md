@@ -501,22 +501,35 @@ In both runs the LiDAR localization runs and gives the real position of the robo
 
 Each run was filmed. Below, the video (left) is synchronized with an RViz replay of the data recorded during the run
 (right: real LiDAR scans and robot transforms from the bag, with the reference and the paths of the run). The clock
-at the top right is the run time.
+at the top right is the run time. The videos are at 4× speed; real-time videos with sound:
+[wheel odometry](documentation/real_fan_odom_1_video.mp4), [LiDAR localization](documentation/real_fan_lidar_5_video.mp4).
+RViz: green: reference; blue: LiDAR pose (real position of the robot); orange: wheel odometry; red: LiDAR scan (the
+blower appears in it when it comes close). Under each video, the curves of the run: path, position, heading and x/y
+errors measured with the LiDAR pose, and the velocity commands against the reference.
 
 **Feedback: wheel odometry (`fan_odom_1`)**
 
 ![Real robot, leaf blower with the wheel odometry as feedback: video and synchronized RViz replay](documentation/real_fan_odom_1_video.gif)
 
+*The thin orange path stays inside the green reference while the robot (blue) is pushed away.*
+
+![Real robot, leaf blower with the wheel odometry as feedback: path, errors and velocity commands](documentation/real_fan_odom_1_results.png)
+
+*The error seen by the controller (orange) stays below 13 mm until 68 s, while the real error reaches 149 mm. At 17
+and 42 s the blower turns the robot by about 10°; the IMU, which gives the heading of the odometry, measures this
+rotation, hence the two pulses of ω. The controller corrects the rotation, not the slide.*
+
 **Feedback: LiDAR localization (`fan_lidar_5`)**
 
 ![Real robot, leaf blower with the LiDAR localization as feedback: video and synchronized RViz replay](documentation/real_fan_lidar_5_video.gif)
 
-*4× speed. Real-time videos with sound: [wheel odometry](documentation/real_fan_odom_1_video.mp4),
-[LiDAR localization](documentation/real_fan_lidar_5_video.mp4). RViz: green: reference; blue: LiDAR pose (real
-position of the robot); orange: wheel odometry; red: LiDAR scan (the blower appears in it when it comes close). With
-the odometry as feedback, the thin orange path stays inside the green reference while the robot (blue) is pushed
-away. With the LiDAR, the controller follows the blue path and the odometry drifts outwards: it absorbs the
-corrections of the slides.*
+*The controller follows the blue path and the odometry drifts outwards: it absorbs the corrections of the slides.*
+
+![Real robot, leaf blower with the LiDAR localization as feedback: path, errors and velocity commands](documentation/real_fan_lidar_5_results.png)
+
+*Each slide is seen and corrected: peaks of 92, 52 and 49 mm at 12.6, 19.5 and 37.5 s. The ω command is more
+agitated than with the odometry (mean |ω − ω<sub>ref</sub>| 0.076 against 0.026 rad/s): the LiDAR pose was
+noisier than usual in this run (see below).*
 
 **How the videos are synchronized.** The phone videos carry no usable timestamp. The robot is tracked in the video
 (dark blob; the motion of the hand-held camera is compensated with ORB features and a homography of the floor), and
@@ -607,6 +620,13 @@ grey bands: pushes; hatched: legs near the LiDAR before push 3, without contact.
 
 Errors are measured with the LiDAR pose, which is also the pose used by the controller (there is no exact pose on
 the real robot). The scans had about 158 valid points each (about 250 in a clear room).
+
+**All the curves of the run** (same panels as for the leaf blower runs above):
+
+![Real robot, pushes with the foot and LiDAR feedback: path, errors and velocity commands](documentation/real_push_lidar_2_results.png)
+
+*Each push turns the robot by 9 to 20° (heading error), and the ω command moves 0.22 to 0.29 rad/s away from the
+reference to turn it back. Hatched: the legs near the LiDAR before push 3.*
 
 ## Repository Structure
 
