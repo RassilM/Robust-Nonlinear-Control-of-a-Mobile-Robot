@@ -10,7 +10,8 @@ The reference starts where the robot stands when this launch starts (its first o
 is the start of the reference), so the robot needs a free circle of about 1 m around it for
 the figure-eight. The run stops by itself when the tracking error exceeds `max_error` or when
 the robot leaves the robot area, or when the odometry is lost for 0.5 s (Wi-Fi); Ctrl+C stops
-the robot at any time.
+the robot at any time. With safety:=false none of these stops the run: without odometry the robot
+is held still until it comes back.
 Only software disturbances can be injected (actuator, sensor): the scenarios with a force
 (`wind.*`) need Gazebo; push the robot by hand or use a fan instead. The wheel odometry and the
 IMU do not see the robot slide. With `lidar:=true`, lidar_pose_node matches every LiDAR scan
@@ -60,6 +61,9 @@ ARGUMENTS = [
      '(identify_robot)'),
     ('max_error', '0.3', 'safety: stop when the measured tracking error exceeds this value [m]'),
     ('zone_margin', '0.2', 'safety: stop when the robot leaves the robot area by more than this [m]'),
+    ('safety', 'true', 'false: no safety stop (tracking error, robot area, lost odometry); without '
+     'odometry for 0.5 s the robot is held still until it comes back. Ctrl+C and the watchdog on '
+     'the robot remain'),
     ('watchdog', 'true', 'send the commands through the watchdog running on the robot '
      '(/cmd_vel_watchdog); false = directly on /cmd_vel as TwistStamped (Jazzy driver only, no '
      'protection against Wi-Fi loss)'),
@@ -113,6 +117,7 @@ def launch_setup(context):
     if arg['lidar_fusion'] not in FUSIONS:
         raise RuntimeError(f"lidar_fusion must be one of {', '.join(FUSIONS)}")
     lidar = arg['lidar'].lower() == 'true' or arg['feedback'] == 'lidar'
+    safety = arg['safety'].lower() == 'true'
     spawn = {'spawn_x': xs, 'spawn_y': ys, 'spawn_yaw': yaws}
     actions = [
         LogInfo(msg=(f"[tb3_robust_control] REAL ROBOT: controller={arg['controller']} "
@@ -120,6 +125,8 @@ def launch_setup(context):
                      f"duration={arg['duration']} s feedback={arg['feedback']} lidar={lidar} "
                      + (f"lidar_fusion={arg['lidar_fusion']} " if lidar else '') +
                      f"predictor={arg['predictor']}. "
+                     + ('' if safety else 'SAFETY STOPS OFF (safety:=false): keep a hand on '
+                        'Ctrl+C. ') +
                      'The reference starts at the current pose of the robot and stays within '
                      f'{radius:.2f} m of it. Ctrl+C stops the robot.')),
         Node(package='tb3_robust_control', executable='disturbance_node', output='screen',
@@ -144,9 +151,10 @@ def launch_setup(context):
                  'log_dir': arg['log_dir'],
                  'run_name': arg['run_name'],
                  'plot_results': arg['plot'].lower() == 'true',
-                 'safety.max_error': float(arg['max_error']),
-                 'safety.zone_margin': float(arg['zone_margin']),
+                 'safety.max_error': float(arg['max_error']) if safety else 0.0,
+                 'safety.zone_margin': float(arg['zone_margin']) if safety else -1.0,
                  'safety.odom_timeout': 0.5,
+                 'safety.no_odometry': 'stop' if safety else 'wait',
                  'predictor.delay': float(arg['predictor_delay'])
                  if arg['predictor'].lower() == 'true' else 0.0,
                  **overrides,

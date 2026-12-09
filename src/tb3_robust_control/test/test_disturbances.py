@@ -271,6 +271,28 @@ def test_controller_safety_is_off_by_default():
         node, RobotState(5.0, 5.0, 0.0), ref) is None
 
 
+@pytest.mark.parametrize('mode', ['stop', 'wait'])
+def test_lost_odometry_stops_the_run_or_holds_the_robot_still(mode):
+    """safety:=false (no_odometry: wait): the run goes on, the robot waits at a standstill."""
+    from tb3_robust_control.trajectories import make_trajectory
+    sent, applied, finished = [], [], []
+    node = SimpleNamespace(
+        done=False, measured=object(), t0=0.0, t_prev=0.9, duration=75.0, rate=30.0,
+        trajectory=make_trajectory('figure8'), predictor=None, last_odom_time=0.2,
+        safety_odom_timeout=0.5, no_odometry=mode, _now=lambda: 1.0,
+        controller=SimpleNamespace(notify_applied=lambda v, w: applied.append((v, w))),
+        _publish_cmd=lambda v, w: sent.append((v, w)),
+        _finish=lambda reason=None, **kwargs: finished.append(reason),
+        get_logger=lambda: SimpleNamespace(warn=lambda *a, **k: None,
+                                           error=lambda *a, **k: None))
+    controller_module.TrackingControllerNode._step(node)
+    if mode == 'stop':
+        assert 'no odometry' in finished[0]
+    else:
+        assert not finished
+        assert sent == applied == [(0.0, 0.0)]
+
+
 def test_lidar_feedback_is_passed_on_without_changing_the_physical_heading():
     """feedback: lidar - the LiDAR pose (/lidar/odom) is already in the world frame; the heading
     used for robot-frame forces stays the true one."""

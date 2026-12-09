@@ -13,7 +13,9 @@ Publishes
 At the end of the run, writes <log_dir>/<run_name>.csv and .json and prints the metrics.
 Safety (real robot): the run stops early when the tracking error exceeds `safety.max_error`,
 when the robot leaves the robot area by more than `safety.zone_margin`, or when no odometry has
-been received for `safety.odom_timeout` seconds (Wi-Fi loss). All three are off by default.
+been received for `safety.odom_timeout` seconds (Wi-Fi loss). All three are off by default. With
+`safety.no_odometry: wait`, a lost odometry holds the robot still (zero command) until it comes
+back instead of stopping the run.
 """
 
 import csv
@@ -86,6 +88,7 @@ class TrackingControllerNode(Node):
         self.safety_max_error = p('safety.max_error', 0.0)       # [m], 0 = off
         self.safety_zone_margin = p('safety.zone_margin', -1.0)  # [m], < 0 = off
         self.safety_odom_timeout = p('safety.odom_timeout', 0.0)  # [s], 0 = off
+        self.no_odometry = p('safety.no_odometry', 'stop')       # stop the run | wait for it
         # Delay predictor (real robot): control the pose the robot will have when the command acts
         delay = p('predictor.delay', 0.0)                        # [s], 0 = off
         self.predictor = DelayPredictor(
@@ -253,6 +256,13 @@ class TrackingControllerNode(Node):
         ref = self.trajectory.sample(t)
         meas = self.measured
         silence = now - self.last_odom_time
+        if 0.0 < self.safety_odom_timeout < silence and self.no_odometry == 'wait':
+            self._publish_cmd(0.0, 0.0)
+            self.controller.notify_applied(0.0, 0.0)
+            self.get_logger().warn(
+                f'No odometry for {silence:.1f} s: robot held still until it comes back '
+                '(safety:=false)', throttle_duration_sec=2.0)
+            return
         if 0.0 < self.safety_odom_timeout < silence:
             violation = (f'no odometry for {silence:.1f} s '
                          f'(safety.odom_timeout = {self.safety_odom_timeout} s)')

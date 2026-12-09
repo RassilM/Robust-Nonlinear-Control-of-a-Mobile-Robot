@@ -552,7 +552,9 @@ scénario dans `config/scenarios/` (ou bien le passer par son chemin, comme au �
   il faut un **cercle libre d'environ 1 m de rayon** autour du robot.
 - **Sécurités** :
   - **sur le PC** : arrêt automatique si l'erreur dépasse 0,3 m (`max_error`), si le robot sort de plus de 0,2 m de
-    la zone de 2 m × 2 m (`zone_margin`), ou si l'odométrie n'arrive plus pendant 0,5 s ;
+    la zone de 2 m × 2 m (`zone_margin`), ou si l'odométrie n'arrive plus pendant 0,5 s. `safety:=false` désactive
+    ces trois arrêts (ligne `SAFETY STOPS OFF` au lancement) : l'essai va jusqu'au bout et, sans odométrie, le robot
+    attend à l'arrêt qu'elle revienne. Rester alors la main sur Ctrl+C ;
   - **sur le robot** : un **chien de garde** arrête le robot si les commandes du PC n'arrivent plus pendant 0,3 s
     (Wi-Fi coupé). C'est indispensable : le firmware du TurtleBot3 garde sinon la dernière vitesse reçue tant que le
     driver de la Raspberry Pi tourne ;
