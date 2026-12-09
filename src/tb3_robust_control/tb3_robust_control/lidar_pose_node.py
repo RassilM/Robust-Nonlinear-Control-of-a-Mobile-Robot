@@ -24,6 +24,11 @@ Consistency check: over windows of 2 s, the distance travelled according to the 
 close to the one of the odometry (a slip only adds a few cm). If, after 0.5 m, the ratio of the
 two leaves [0.8, 1.25] (wrong LiDAR mounting or range scale, failing scan matching), the pose is
 no longer published: with feedback:=lidar the controller then stops the robot (no odometry).
+
+Lost localization: after a slide larger than the scan matching follows, the localization searches
+the pose around the odometry (lidar_localization, relocalization, logged as a warning). If no
+scan is matched for `lost_timeout` seconds even so, the pose is no longer published either (error
+in the log): the robot stops instead of following a wrong pose into the furniture.
 """
 
 import bisect
@@ -105,6 +110,11 @@ class LidarPoseNode(Node):
         self.moved = [0.0, 0.0]     # distances travelled over the windows: odometry, LiDAR
         self.inconsistent = False
         self.last_report = None
+        # Lost localization: no scan accepted (even by a relocalization) for lost_timeout [s]
+        self.lost_timeout = self.declare_parameter('lost_timeout', 3.0).value
+        self.last_accepted = None
+        self.lost = False
+        self.relocalizations_reported = 0
 
     # ---------------------------------------------------------------- callbacks
     def _now(self):
@@ -145,9 +155,27 @@ class LidarPoseNode(Node):
                 f'{tuple(round(v, 3) for v in self.spawn)} (LiDAR at {self._mount()} on the robot)')
         points = scan_to_points(msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min,
                                 msg.range_max, self._mount())
-        self.localization.update(points, odom)
-        self.scan = self.localization.last_match
+        loc = self.localization
+        loc.update(points, odom)
+        self.scan = loc.last_match
         now = self._now()
+        if len(loc.relocalizations) > self.relocalizations_reported:
+            self.relocalizations_reported = len(loc.relocalizations)
+            dx, dy, dth = loc.relocalizations[-1]
+            self.get_logger().warn(
+                f'LiDAR pose relocalized: correction of {100 * math.hypot(dx, dy):.0f} cm and '
+                f'{math.degrees(dth):.0f} deg (slide larger than the scan matching follows from one '
+                'scan to the next, or accumulated while the scans were masked)')
+        if self.scan is None or self.scan.accepted:
+            self.last_accepted = now
+        elif not self.lost and now - self.last_accepted > self.lost_timeout:
+            self.lost = True
+            self.get_logger().error(
+                f'LiDAR localization lost: no scan matched for {now - self.last_accepted:.1f} s, '
+                f'even searching {loc.cfg.relocalize_radius:.1f} m and '
+                f'{math.degrees(loc.cfg.relocalize_angle):.0f} deg around the odometry (robot '
+                'moved too far, or LiDAR masked). The LiDAR pose is no longer published (with '
+                'feedback:=lidar, the robot stops).')
         if self.last_report is None or now - self.last_report > 10.0:
             self.last_report = now
             loc = self.localization
@@ -182,7 +210,7 @@ class LidarPoseNode(Node):
     def _publish(self):
         """LiDAR pose at the last odometry, in the world frame, and world -> odom."""
         loc = self.localization
-        if loc.pose is None or self.inconsistent or not self.odom:
+        if loc.pose is None or self.inconsistent or self.lost or not self.odom:
             return
         odom = self.odom[-1][1:]
         pose = self.fusion.update(self.odom[-1][0], odom, loc.pose_at(odom), self.scan)

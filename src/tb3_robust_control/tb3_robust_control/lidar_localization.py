@@ -7,6 +7,13 @@ the pose predicted by the wheel odometry since the previous scan. The result is 
 robot in the frame of its pose at the first scan. A new keyframe is stored every
 `keyframe_distance` / `keyframe_angle`. Unlike the odometry, this pose sees the robot slide.
 
+A match that moves the pose by more than `max_correction` / `max_correction_angle` is rejected
+(false matches: legs near the LiDAR, a masked scan) and the pose follows the odometry. A real
+slide larger than that (strong wind), or one accumulated while the scans were masked, would then
+never be corrected: the prediction of every later scan carries it. After `relocalize_after`
+rejected scans in a row, the pose is searched within `relocalize_radius` / `relocalize_angle`
+of the prediction, and kept only if one pose matches clearly better than all the others.
+
 Why not slam_toolbox: on the real TurtleBot3 (LDS-01, furnished room), slam_toolbox processing a
 scan every 2 to 10 cm moved only 0.5-0.6 times the real distance (and was right only when it
 processed a scan every 50 cm, too seldom to see a push). Matching every scan with keyframes
@@ -107,9 +114,27 @@ class LocalizationConfig:
     keyframe_distance: float = 0.20     # [m]   new keyframe after this motion...
     keyframe_angle: float = 0.25        # [rad] ... or this rotation
     keyframes: int = 10                 # local map: the last keyframes
+    keyframe_min_score: float = 0.6     # a scan becomes a keyframe only if this fraction of its
+    #                                     points lies within 5 cm of the map (no half-converged
+    #                                     match in the map; 0.62 to 0.75 at worst on the real runs)
     min_inliers: float = 0.5            # reject a match with fewer matching points
     max_correction: float = 0.25        # [m]   reject a match moving the pose more than this
     max_correction_angle: float = 0.3   # [rad] ... or turning it more than this
+    # Relocalization: after this many rejected scans in a row, search the pose around the
+    # odometry prediction (a slide larger than the gate above, or one accumulated while the
+    # scans were masked, is otherwise never corrected: every later scan asks for it again)
+    relocalize_after: int = 3
+    relocalize_radius: float = 0.6      # [m]   search radius around the odometry prediction
+    relocalize_angle: float = 0.6       # [rad] ... and heading range
+    relocalize_residual: float = 0.02   # [m]   accepted only below this median residual...
+    relocalize_margin: float = 0.15     # ... and if it matches this fraction of the points more
+    #                                     than any other pose of the search (no ambiguity)
+
+
+RELOC_STEP = 0.15         # [m]   grid of the relocalization search (ICP refines from each node)
+RELOC_ANGLE_STEP = 0.15   # [rad]
+RELOC_NEAR = 0.05         # [m]   a point "matches" the map within this distance (search score)
+RELOC_REFINED = 5         # best grid poses refined by ICP
 
 
 class LidarLocalization:
@@ -123,7 +148,61 @@ class LidarLocalization:
         self.pose = None            # corrected pose at the last scan (map frame)
         self.odom = None            # odometry pose at the last scan
         self.accepted = self.rejected = 0
+        self.rejected_in_a_row = 0
+        self.relocalizations = []   # corrections (dx, dy, dyaw) applied by a relocalization
         self.last_match = None      # ScanMatch of the last scan
+
+    def _score(self, points, poses):
+        """Fraction of the points within RELOC_NEAR of the map, for each pose (vectorized)."""
+        poses = np.asarray(poses, dtype=float)
+        scores = np.empty(len(poses))
+        for th in np.unique(poses[:, 2]):
+            rows = np.nonzero(poses[:, 2] == th)[0]
+            c, s = math.cos(th), math.sin(th)
+            rotated = points @ np.array([[c, s], [-s, c]])
+            moved = rotated[None, :, :] + poses[rows, None, :2]
+            dist, _ = self.tree.query(moved.reshape(-1, 2), distance_upper_bound=RELOC_NEAR)
+            scores[rows] = np.isfinite(dist).reshape(len(rows), -1).mean(axis=1)
+        return scores
+
+    def _relocalize(self, points, prior):
+        """Pose of the scan searched around prior, or None if no pose matches clearly.
+
+        Grid of poses within relocalize_radius / relocalize_angle of prior, scored by the
+        fraction of matching points; the best ones are refined by ICP. The best refined pose is
+        kept if its residual is small and if it matches clearly more points than any other
+        distinct pose of the search (no ambiguity, e.g. along a long wall).
+        """
+        cfg = self.cfg
+        sub = points[::max(1, len(points) // 120)]
+        n = int(cfg.relocalize_radius / RELOC_STEP)
+        m = int(cfg.relocalize_angle / RELOC_ANGLE_STEP)
+        grid = [(prior[0] + i * RELOC_STEP, prior[1] + j * RELOC_STEP,
+                 prior[2] + k * RELOC_ANGLE_STEP)
+                for k in range(-m, m + 1) for i in range(-n, n + 1) for j in range(-n, n + 1)
+                if math.hypot(i, j) * RELOC_STEP <= cfg.relocalize_radius + 1e-9]
+        order = np.argsort(-self._score(sub, grid))
+        refined = []
+        for idx in order:
+            start = grid[idx]
+            if any(math.hypot(start[0] - p[0][0], start[1] - p[0][1]) < RELOC_STEP
+                   and abs(start[2] - p[0][2]) < RELOC_ANGLE_STEP for p in refined):
+                continue    # next to a start already refined
+            pose, inliers, residual = icp(points, self.tree, self.map_points, start)
+            refined.append((start, pose, inliers, residual))
+            if len(refined) == RELOC_REFINED:
+                break
+        scored = sorted(((float(self._score(points, [p])[0]), p, inl, res)
+                         for _, p, inl, res in refined), key=lambda r: -r[0])
+        best_score, best, inliers, residual = scored[0]
+        if inliers < cfg.min_inliers or residual > cfg.relocalize_residual:
+            return None
+        for score, pose, _, _ in scored[1:]:
+            dx, dy, dth = compose(inverse(best), pose)
+            if (math.hypot(dx, dy) > 0.1 or abs(dth) > 0.1) and \
+                    score > best_score - cfg.relocalize_margin:
+                return None     # another pose matches about as well: ambiguous
+        return best, inliers, residual
 
     def _rebuild(self):
         from scipy.spatial import cKDTree
@@ -145,16 +224,25 @@ class LidarLocalization:
         dx, dy, dth = compose(inverse(prior), pose)
         good = (inliers >= self.cfg.min_inliers and math.hypot(dx, dy) <= self.cfg.max_correction
                 and abs(dth) <= self.cfg.max_correction_angle)
+        if not good and 0 < self.cfg.relocalize_after <= self.rejected_in_a_row + 1:
+            found = self._relocalize(points, prior)
+            if found is not None:
+                pose, inliers, residual = found
+                good = True
+                self.relocalizations.append(compose(inverse(prior), pose))
         self.last_match = ScanMatch(len(points), inliers, residual, good)
         if good:
             self.accepted += 1
+            self.rejected_in_a_row = 0
         else:
             self.rejected += 1
+            self.rejected_in_a_row += 1
             pose = prior
         self.pose, self.odom = pose, odom_pose
         kx, ky, kth = compose(inverse(self.keyframes[-1][0]), pose)
         if good and (math.hypot(kx, ky) > self.cfg.keyframe_distance
-                     or abs(kth) > self.cfg.keyframe_angle):
+                     or abs(kth) > self.cfg.keyframe_angle) \
+                and self._score(points, [pose])[0] >= self.cfg.keyframe_min_score:
             self.keyframes.append((pose, transform(points, pose)))
             self.keyframes = self.keyframes[-self.cfg.keyframes:]
             self._rebuild()

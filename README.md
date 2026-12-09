@@ -392,6 +392,45 @@ smoothed pose.
 Taking the odometry at mid-scan divided the largest heading corrections of the scan matching by 1.4 to 2 on the
 recorded real runs, without changing the measured distance (0.956 times the odometry, 0.94 with a tape measure).
 
+### Large slides: relocalization of the LiDAR pose
+
+**Problem.** The scan matching starts each scan from the pose predicted by the wheel odometry and rejects a match
+that moves this pose by more than 25 cm or 17° (false matches: legs near the LiDAR, a masked scan). A larger slide
+(strong wind), or one accumulated while the scans were masked (blower nozzle against the LiDAR), was then never
+corrected: the prediction of every later scan carries the slide, so every later scan was rejected, with no error
+message. The LiDAR pose followed the wheel odometry for the rest of the run, off by the slide. With
+`feedback:=lidar`, the controller saw no error and drove the real robot along the figure-eight shifted by the slide:
+in Gazebo (40 N gust, 2.4 m slide), into the wall of the room, where it stayed blocked with its wheels turning. The
+safety stops did not trigger: they use the same wrong pose.
+
+**Changes** (`lidar_localization.py`, `lidar_pose_node.py`):
+
+1. **Relocalization**: after 3 rejected scans in a row (0.6 s), the pose is searched within 0.6 m and 34° of the
+   prediction: a grid of poses is scored by the fraction of scan points within 5 cm of the map, and the 5 best are
+   refined by ICP. The best pose is kept only if its median residual is below 2 cm and no other pose of the search
+   matches almost as many points (no ambiguity). A warning gives the correction:
+   `LiDAR pose relocalized: correction of NN cm and NN deg`.
+2. **Keyframes only from good matches**: a scan becomes part of the map only if 60 % of its points lie within 5 cm
+   of it (0.62 to 0.75 at worst for the accepted scans of the recorded laps). A slide of 30 cm along the motion made
+   the ICP converge halfway, inside the gate; stored in the map, this wrong pose kept the localization 15 cm off.
+3. **Lost localization**: if no scan is matched for 3 s even so (`lost_timeout`), an error is logged
+   (`LiDAR localization lost: ...`) and the LiDAR pose is no longer published. On the real robot, the controller
+   then stops with `Safety stop: no odometry`, instead of following a wrong pose into the furniture.
+
+**Results.** On the recorded laps (`fan_lidar_3/4/5`, `fan_odom_1`, `push_lidar_2`) no scan is rejected during the
+lap: the LiDAR pose is unchanged to the millimetre. To test large slides on real scans, the odometry of the recorded
+laps was made to jump at 30 s (0.35 to 0.5 m, 0.4 to 0.55 rad, 7 jumps on 3 laps):
+
+| 5 s after the jump, gap to the replay without the jump | Before | After |
+|---|---|---|
+| Cases below 2 cm | 3 of 21 | 19 of 21 |
+| Other cases | 6 to 51 cm (17 of the 18 above 17 cm) | 3 and 5 cm, below 2 cm 10 s after the jump |
+
+Later in the lap the gap can grow to a few centimetres again, as after a 5 cm jump that the scan matching always
+corrected: the local map depends on its history. One search takes up to 0.2 s, within the 0.2 s between two
+scans. A slide beyond 0.6 m (the 40 N gust in Gazebo) is not found: the localization is reported lost and the robot
+stops.
+
 ### Adaptive smoothing and Kalman filter (`lidar_fusion`)
 
 ```bash

@@ -328,6 +328,11 @@ ros2 launch tb3_robust_control robot.launch.py controller:=inh_smc_tuned
   rest with 103 to 259 points): the adaptive smoothing behaves like a fixed time constant equal to its average, and
   the EKF like the fixed smoothing with a little less heading agitation. In Gazebo (20 N gust) the EKF tracks at
   5.4 mm instead of 8.9 mm before the gust, for 10 % more agitation (main README).
+  After 3 rejected scans in a row (a slide larger than the 25 cm / 17° gate, or one accumulated while the scans
+  were masked), the pose is searched within 0.6 m and 34° of the odometry prediction and kept only without
+  ambiguity (relocalization); a scan becomes a keyframe only if 60 % of its points match the map; with no matched
+  scan for `lost_timeout` (3 s) the LiDAR pose is withdrawn and, on the real robot, the controller stops (main
+  README, "Large slides").
   `check_lidar_scale` checks the LiDAR against the odometry and a tape measure (50 cm straight move).
 - **`identify_robot`**: open-loop steps (turns on the spot up to 2 rad/s, ±20 cm forward/backward), then a fit of
   delay, first-order lag, acceleration limit and gain on each channel, and an offline simulation of `inh_smc` and

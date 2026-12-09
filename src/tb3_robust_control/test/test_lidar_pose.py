@@ -84,6 +84,47 @@ def test_localization_corrects_an_odometry_that_overestimates_the_distance():
     assert math.hypot(*pose[:2]) == pytest.approx(math.hypot(*expected[:2]), abs=0.015)
 
 
+@pytest.mark.parametrize('slide', [(0.0, 0.4, 0.0), (0.0, -0.5, 0.0), (0.0, 0.0, 0.45),
+                                   (0.2, -0.3, -0.4)])
+def test_a_slide_larger_than_the_gate_is_found_by_the_relocalization(slide):
+    """A strong gust moves the robot more than max_correction between two scans: the scans are
+    rejected, then the search around the odometry finds the pose (before, every later scan was
+    rejected and the pose stayed off by the slide for the rest of the run)."""
+    odom = _straight(40)
+    true = [p if k < 15 else compose(p, slide) for k, p in enumerate(odom)]
+    loc, pose, expected = _run(true, odom)
+    assert len(loc.relocalizations) == 1
+    assert loc.relocalizations[0] == pytest.approx(slide, abs=0.01)
+    assert loc.rejected == loc.cfg.relocalize_after - 1
+    assert pose[:2] == pytest.approx(expected[:2], abs=0.01)
+    assert pose[2] == pytest.approx(expected[2], abs=0.01)
+
+
+def test_a_half_converged_match_does_not_become_a_keyframe():
+    """30 cm along the motion: ICP only half converges (the walls across are too far from the
+    prediction) but stays within the gate. Stored as a keyframe, this wrong pose made every later
+    scan match it: the pose stayed 15 cm off. Not stored, the next scans finish the correction."""
+    odom = _straight(40)
+    true = [p if k < 15 else compose(p, (0.3, 0.0, 0.0)) for k, p in enumerate(odom)]
+    _, pose, expected = _run(true, odom)
+    assert pose[:2] == pytest.approx(expected[:2], abs=0.01)
+
+
+def test_no_relocalization_without_a_clear_match():
+    """Scans that match nowhere around the prediction (robot carried away, LiDAR masked) stay
+    rejected: the pose follows the odometry and lidar_pose_node reports the localization lost."""
+    import numpy as np
+    rng = np.random.default_rng(0)
+    odom = _straight(20)
+    loc = LidarLocalization()
+    for k, o in enumerate(odom):
+        points = _scan_points(o) if k < 10 else rng.uniform(-3.0, 3.0, (300, 2))
+        loc.update(points, o)
+    assert loc.relocalizations == []
+    assert loc.rejected_in_a_row == 10
+    assert loc.pose == pytest.approx(compose(inverse(odom[0]), odom[-1]), abs=0.01)
+
+
 def test_smoothing_adds_no_lag_to_the_motion_seen_by_the_odometry():
     smoother = PoseSmoother(0.5)
     for k in range(50):     # turning at 0.1 m/s, 0.5 rad/s, odometry at 25 Hz
