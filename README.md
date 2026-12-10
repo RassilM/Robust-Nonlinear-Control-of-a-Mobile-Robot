@@ -345,23 +345,6 @@ revolution ends, so its beams were measured during the previous 0.2 s. The odome
 now taken at $`t_{stamp} - T_{scan}/2`$ instead of $`t_{stamp}`$ (Gazebo scans are instantaneous: unchanged in
 simulation).
 
-**Files changed** (in `src/tb3_robust_control/`):
-
-| File | Change |
-|---|---|
-| `tb3_robust_control/lidar_localization.py` | `PoseSmoother` (filter above) and `scan_time_reference` (mid-scan time) |
-| `tb3_robust_control/lidar_pose_node.py` | publishes the smoothed pose on `/lidar/odom` and `world -> odom`; parameter `smoothing`; odometry at mid-scan; startup line `LiDAR localization: smoothing 0.5 s, 10 keyframes, odometry taken at mid-scan` |
-| `launch/robot.launch.py`, `launch/simulation.launch.py` | argument `lidar_smoothing` (default 0.5 s, `0` = raw pose) |
-| `tb3_robust_control/lidar_replay.py` | on a recorded run (`record:=true`): valid LiDAR points per scan, and whether the published pose was smoothed |
-| `test/test_lidar_pose.py` | no lag on the odometry motion, a 1 cm jump spread over 2 s, a slide still seen, mid-scan time |
-| `tb3_robust_control/pose_fusion.py` | `AdaptiveSmoother` and `PoseEKF` (`lidar_fusion`, below); `ScanMatch` (quality of each scan) in `lidar_localization.py` |
-| `tb3_robust_control/lidar_replay.py --fusions` | offline comparison of the fusions on a recorded run |
-| `test/test_pose_fusion.py` | adaptive time constant, EKF without lag, correction spread and slide followed, poor scan trusted less, heading across ±π |
-
-**Check on the robot**: the startup line above must appear when launching with `lidar:=true` or `feedback:=lidar`
-(otherwise the PC runs an older version: `git pull` and rebuild). After a recorded run,
-`ros2 run tb3_robust_control lidar_replay <run>_bag` must report about 150-250 valid points per scan and a
-smoothed pose.
 
 **Measured effect:**
 
