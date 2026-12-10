@@ -59,9 +59,6 @@ after it is sent, then the velocity follows it like a first-order lag ($`T`$ = 0
 check of the controllers, not by the control law. In Gazebo, the yaw rate of the Burger can only change at about
 1.2 rad/s² because the wheels slip (`offline_sim.GAZEBO_ACTUATION`).
 
-The torque-input (Lagrange) model and the velocity-input dynamic model of Martins et al. (2008) are given for
-reference in [documentation/02_modelisation_turtlebot3.md](documentation/02_modelisation_turtlebot3.md) (French);
-the controllers do not use them.
 
 ## Base Method: Rehman et al. (2025)
 
