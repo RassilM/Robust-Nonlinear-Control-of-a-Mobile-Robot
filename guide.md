@@ -743,8 +743,7 @@ ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback
 ```
 
 **Résultat avec un souffleur de feuilles** (essais `fan_odom_1` et `fan_lidar_5`, même départ ; une personne
-souffle sur le robot avec un souffleur sans fil en tournant autour ; figure `documentation/real_fan_odom_vs_lidar.png`,
-vidéos synchronisées avec le replay RViz `documentation/real_fan_odom_1_video.mp4` et `real_fan_lidar_5_video.mp4`) :
+souffle sur le robot avec un souffleur sans fil en tournant autour) :
 vers 16-20 s, le souffleur fait glisser le robot d'environ 11 cm.
 - Avec l'odométrie, le contrôleur ne le voit pas : il annonce 7 mm d'erreur alors que le robot reste à 5-15 cm de la
   trajectoire (erreur réelle 98 mm).
@@ -801,7 +800,7 @@ tiennent leur vitesse et l'odométrie voit tout.
 - **Lissage** (`lidar_smoothing`, 0,5 s par défaut) : à chaque scan, le recalage corrige la pose d'un coup
   (4 mm en médiane, jusqu'à 2 cm sur le robot du projet). Avec `feedback:=lidar`, chacun de ces sauts faisait sauter
   la commande de rotation d'environ 0,2 rad/s, cinq fois par seconde : le robot oscillait même sans perturbation
-  (essai `fan_lidar_1`, figure `documentation/Figure__lidar.png`). La pose publiée suit maintenant l'odométrie et
+  (essai `fan_lidar_1`). La pose publiée suit maintenant l'odométrie et
   rejoint la pose LiDAR en 0,5 s environ : sur le tour enregistré, le plus grand saut passe de 16 mm à 1 mm, et la
   pose lissée reste à 3,5 mm (médiane) de la pose LiDAR. Une poussée est toujours vue, 0,3 s plus tard environ.
   `lidar_smoothing:=0` revient à la pose brute. **Vérifier au lancement** la ligne
