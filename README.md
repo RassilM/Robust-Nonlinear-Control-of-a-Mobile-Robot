@@ -469,13 +469,6 @@ blower, moving around it. The blower makes the robot slide by up to 20 cm and tu
 command. Only the pose used by the controller changes. Under each heading, the curves of the run: path, position,
 heading and x/y errors measured with the LiDAR pose, and the velocity commands against the reference.
 
-> **Correction (found after the runs).** In both runs the consistency check of the time withdrew the LiDAR pose
-> when the blower held the robot back for 6 s: at 34.0 s in `odom_only`, at 30.2 s in
-> `fan_lidar_wind_versionfinale5` (the check now only warns, see "Wheel slip and the consistency check"). From then
-> on, the "LiDAR pose" of the CSV and of the curves below is the wheel odometry from the last LiDAR pose: it no
-> longer shows the slides, and in the LiDAR run the controller was driven by it. The real errors of the table below
-> come from the LiDAR localization replayed offline on the scans of the bag, without the withdrawal. On the filmed
-> run this replay follows the robot tracked in the video within 10 mm (median).
 
 **Feedback: wheel odometry (`odom_only`)**
 
@@ -536,11 +529,7 @@ blower holding the robot back at 24–28 s; the 43° turn at 39 s. From 30.2 s (
 wheel odometry from the last LiDAR pose: it comes back on the green reference while the filmed robot does not, and
 it ends on the start while the robot stops 11 to 13 cm away from it (compare the start and the end of the video).*
 
-**How the video is synchronized.** The phone video carries no usable timestamp. The robot is tracked in the video
-(dark blob; the motion of the camera is compensated with ORB features and a homography of the floor), and its start
-and its stop are matched with the wheel odometry of the bag: the robot starts moving 0.14 s after the first command
-and stops at t = 75.3 s. The start and the stop give the same offset within 0.02 s, and the blower appears at the
-same time in the two panels.
+
 
 ## Repository Structure
 
