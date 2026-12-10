@@ -113,19 +113,6 @@ then $`e_i \to 0`$.
 | FBSMC | 7.0131 | 6.9040 | 0.9719 | 0.5829 | 0.0967 |
 | Proposed (INH-SMC) | 3.8904 | 6.4075 | 0.2465 | 0.3763 | 0.0293 |
 
-## Reproduction Notes
-
-Issues found in the paper, to be addressed before implementation:
-
-- **The reference trajectory is not specified** (only a ~150 s plot is given): a figure-eight (1.6 m × 1.2 m,
-  period 75 s) is used, sized to fit the 2 m × 2 m robot area of the simulated room.
-- **Printed Eqs. (20)–(21) are inconsistent with the proof of Theorem 1**: the equivalent term uses
-  $`\dot{\Gamma}_{i,d}`$ (velocity level) while $`\nu_i`$ acts at acceleration level, and the terms cancelling
-  $`\dot{s}_i`$ in $`\dot{\sigma}_i`$ are missing. A control law consistent with the proof has been re-derived
-  (see the [package README](src/tb3_robust_control/README.md#controllers)).
-- **The $`v = 0`$ singularity** of $`N^{-1}`$ and **wheel-speed saturation** must be handled explicitly. The real constraint is a
-  diamond, $`|v| + \frac{L}{2}|\omega| \le r\,\bar{\omega}_w`$, whereas the paper saturates $`v`$ and $`\omega`$
-  independently (0.22 m/s, 2.84 rad/s).
 
 ## Controller Used: `inh_smc_tuned`
 
