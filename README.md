@@ -37,7 +37,7 @@ The wheel speed limit $`|\omega_{R,L}| \le \bar{\omega}_w`$ (61 rpm, OpenCR firm
 $`|v| + \frac{L}{2}|\omega| \le r\,\bar{\omega}_w`$ = 0.211 m/s, in which all commands are saturated.
 
 **From the kinematics to the flat model.** The position $`\Gamma = (x, y)`$ is a flat output: the reference trajectory
-alone gives $`\theta = \operatorname{atan2}(\dot{y}, \dot{x})`$, $`v = \|\dot{\Gamma}\|`$ and
+alone gives $`\theta = \mathrm{atan2}(\dot{y}, \dot{x})`$, $`v = \|\dot{\Gamma}\|`$ and
 $`\omega = (\dot{x}\ddot{y} - \dot{y}\ddot{x}) / \|\dot{\Gamma}\|^2`$. The input $`\omega`$ does not appear in
 $`\dot{\Gamma} = v\,[\cos\theta,\ \sin\theta]^\top`$; it appears in the second derivative, once $`v`$ is made a state
 with the new input $`\dot{v}`$ (**dynamic extension**):
