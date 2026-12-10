@@ -508,10 +508,6 @@ real error up to 35 cm after 30 s and the robot 9 cm from its start at the end (
 | `odom_only` | wheel odometry | 108 mm | 247 / 214 / 489 mm | 86 % | 32 cm |
 | `fan_lidar_wind_versionfinale5` | LiDAR until 30.2 s, then odometry | 84 mm | 141 / 111 / 346 mm | 67 % | 9 cm (video: 11–13 cm) |
 
-Real errors: the LiDAR localization replayed offline on the scans of each bag (every scan matched, none rejected),
-as there is no exact pose on the real robot; both runs had about 270 valid LiDAR points per scan. The blower is
-held by hand, so the gusts are not the same in the two runs. These two runs do not show what the LiDAR feedback does
-over a whole lap: they must be redone with the current version, which keeps the LiDAR pose.
 
 #### Filmed run: `fan_lidar_wind_versionfinale5`
 
