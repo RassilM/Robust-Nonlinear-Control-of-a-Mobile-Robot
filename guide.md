@@ -749,8 +749,7 @@ vers 16-20 s, le souffleur fait glisser le robot d'environ 11 cm.
   trajectoire (erreur réelle 98 mm).
 - Avec le LiDAR, chaque poussée est corrigée en moins de 4 s (erreur réelle 25 mm, quatre fois moins).
 
-**Résultat avec des poussées au pied** (essai `push_lidar_2`, contrôleur sur le LiDAR ; figure
-`documentation/real_push_lidar_2.png`, vidéo synchronisée `documentation/real_push_lidar_2_video.mp4`) : cinq
+**Résultat avec des poussées au pied** (essai `push_lidar_2`, contrôleur sur le LiDAR) : cinq
 poussées brèves, de côtés différents, font glisser le robot de 4 à 6 cm chacune. Chaque poussée est vue et
 corrigée : l'erreur culmine entre 26 et 55 mm, puis revient sous 2 cm 1 à 2 s après la poussée (sauf après la
 quatrième, interrompue par la cinquième 3 s plus tard). Sur tout le tour : RMSE 19,5 mm, erreur maximale 55 mm,

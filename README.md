@@ -642,84 +642,17 @@ blower holding the robot back at 24–28 s; the 43° turn at 39 s. From 30.2 s (
 wheel odometry from the last LiDAR pose: it comes back on the green reference while the filmed robot does not, and
 it ends on the start while the robot stops 11 to 13 cm away from it (compare the start and the end of the video).*
 
-**How the videos are synchronized.** The phone videos carry no usable timestamp. The robot is tracked in the video
+**How the video is synchronized.** The phone video carries no usable timestamp. The robot is tracked in the video
 (dark blob; the motion of the camera is compensated with ORB features and a homography of the floor), and its start
 and its stop are matched with the wheel odometry of the bag: the robot starts moving 0.14 s after the first command
-and stops at t = 75.3 s. The start and the stop give the same offset within 0.02 s. The video of the next section is
-synchronized the same way; in both, the blower or the foot appears at the same time in the two panels.
-
-### Real-robot example: pushes with the foot, LiDAR localization as feedback
-
-```bash
-ros2 launch tb3_robust_control robot.launch.py measured_velocity:=false feedback:=lidar record:=true \
-  run_name:=push_lidar_2
-```
-
-The robot tracks the figure-eight with `inh_smc_tuned` and the LiDAR localization as feedback (smoothed over
-0.5 s, the default `lidar_fusion:=smoother`). During the lap a person pushes it with the foot five times, from
-different sides: short pushes of about half a second that make it slide by 4 to 6 cm. The wheels do not measure
-such a slide; the LiDAR does.
-
-![Real robot, pushes with the foot and LiDAR feedback: video and synchronized RViz replay](documentation/real_push_lidar_2_video.gif)
-
-*4× speed ([real-time video with sound](documentation/real_push_lidar_2_video.mp4)), synchronized as above. RViz:
-green: reference; blue: LiDAR pose used by the controller; orange: wheel odometry alone (not used), which drifts away
-from the real path at each slide; red: LiDAR scan, where the legs and the foot appear when they come close.*
-
-**How the pushes are found.** The video shows each contact. In the recorded bag (`record:=true`), each push is a
-jump of the gap between the LiDAR pose and the wheel odometry: the slide the wheels do not measure. The LiDAR also
-sees the foot 20 to 25 cm away, and the IMU measures a rotation that the command did not ask for.
-
-| Push | Time | Side of the foot | Slide seen by the LiDAR | Error at the push → peak | Back below 2 cm |
-|---|---|---|---|---|---|
-| 1 | 3.7–4.1 s | right | 6 cm | 7 → 28 mm | 2.2 s after the push |
-| 2 | 18.6–19.4 s | left | 5–6 cm | 8 → 26 mm | 1.1 s after the push |
-| 3 | 35.9–36.6 s | rear right | 5 cm | 31 → 18 mm: the push brings the robot back toward the reference | at 36.6 s, then 20 to 27 mm until 40 s |
-| 4 | 53.9–54.5 s | front | 5–6 cm | 11 → 55 mm | not yet: 28 mm when push 5 comes, 3 s later |
-| 5 | 57.7–58.1 s | right | 4 cm | 28 → 40 mm | 2.1 s after the push (60.2 s) |
-
-![Real robot, pushes with the foot and LiDAR feedback: path and tracking error](documentation/real_push_lidar_2.png)
-
-*Left: real path (LiDAR pose), wheel odometry and reference; circles: start of each push. Right: tracking error;
-grey bands: pushes; hatched: legs near the LiDAR before push 3, without contact.*
-
-- **Each push is seen and corrected.** The error peaks 0.6 to 1.3 s after the foot leaves (pushes 1, 2, 4 and 5):
-  the smoothing shows a slide about 0.3 s late, and the robot responds about 0.25 s after a command. The error is
-  then back below 2 cm 1.1 to 2.2 s after the push, except after push 4 (largest error, 55 mm), which push 5
-  interrupts.
-- **Legs near the LiDAR are a disturbance too.** Before push 3 (33.2–35.8 s), the video shows the person walking up
-  to the robot without touching it. Yet the LiDAR pose moves about 5 cm away from the odometry and the error seen
-  by the controller rises from 11 to 41 mm: the legs move 50 cm from the LiDAR, and their points pull the scan
-  matching. Over this interval the filmed robot follows the odometry more closely than the LiDAR pose: this "slide"
-  is an error of the localization, which the controller followed. The scan matching has no protection against
-  moving objects; people should stay away from the robot during a LiDAR run.
-- **Away from the pushes the error stays at 15 mm on average** (RMSE 16 mm), with peaks of 29 and 34 mm in the turns
-  of the two loops of the figure-eight (16 s and 65 s). Pushes 1 and 2 therefore hardly stand out from the normal
-  tracking; pushes 4 and 5 do.
-- **The wheel odometry misses the slides.** The odometry drifts up to 16 cm away from the real path (at 27 s,
-  slides and its own drift together). It is not used here. With the odometry as feedback, the robot would have stayed
-  off the reference after each slide, as in `odom_only` above. Pushes with the foot cannot be repeated exactly, so
-  no odometry run was made for this comparison.
-
-| Run (2–75 s) | Feedback | RMSE | Mean | Max | Time with an error > 5 cm | Safety stop |
-|---|---|---|---|---|---|---|
-| `push_lidar_2` | LiDAR localization (smoothed) | 19.5 mm | 16.7 mm | 55 mm | 1.6 % | none |
-
-Errors are measured with the LiDAR pose, which is also the pose used by the controller (there is no exact pose on
-the real robot). The scans had about 158 valid points each (about 250 in a clear room).
-
-**All the curves of the run** (same panels as for the leaf blower runs above):
-
-![Real robot, pushes with the foot and LiDAR feedback: path, errors and velocity commands](documentation/real_push_lidar_2_results.png)
-
-*Each push turns the robot by 9 to 20° (heading error), and the ω command moves 0.22 to 0.29 rad/s away from the
-reference to turn it back. Hatched: the legs near the LiDAR before push 3.*
+and stops at t = 75.3 s. The start and the stop give the same offset within 0.02 s, and the blower appears at the
+same time in the two panels.
 
 ## Repository Structure
 
 ```
 Robust-Nonlinear-Control-of-a-Mobile-Robot/
-├── documentation/               # Research notes (French): state of the art, modeling, strategies, test plan
+├── documentation/               # figures and videos of this README
 ├── src/tb3_robust_control/      # ROS 2 package
 │   ├── tb3_robust_control/      # controllers, trajectories, ROS nodes, metrics, plotting
 │   ├── launch/                  # simulation.launch.py, robot.launch.py (real robot)
